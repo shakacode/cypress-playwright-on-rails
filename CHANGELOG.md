@@ -7,7 +7,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.21.0.rc.0] - 2026-11-29
+## [1.21.0] - 2026-12-01
+
 
 ### Breaking
 - **Minimum Ruby version**: Raised `required_ruby_version` to `>= 3.0.0`. Ruby 2.x is no longer supported. [PR 193](https://github.com/shakacode/cypress-playwright-on-rails/pull/193) by [justin808](https://github.com/justin808).
@@ -28,7 +29,6 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Installing from a git source**: The `e2e_on_rails` alias gemspec now loads when Bundler checks the gem out from git (`gem 'cypress-on-rails', git: ...`), where it rewrites the parent gemspec's `required_ruby_version` as `Gem::Requirement.new(...)`; before, `bundle install` failed with "Unable to read required_ruby_version". [PR 270](https://github.com/shakacode/cypress-playwright-on-rails/pull/270) by [alextakitani](https://github.com/alextakitani).
 - **State reset with reloading disabled**: `/cypress_rails_reset_state` no longer returns 500 on Rails 7.0+ with reloading disabled (the default test environment) or on Rails 6.1 with `cache_classes = true`; the autoloader clear now runs only when the application reloads code. [PR 255](https://github.com/shakacode/cypress-playwright-on-rails/pull/255) by [justin808](https://github.com/justin808).
-
 ## [1.20.1] - 2026-07-10
 
 ### Fixed
@@ -553,8 +553,8 @@ If migrating from the `cypress-rails` gem:
 [#201]: https://github.com/shakacode/cypress-playwright-on-rails/issues/201
 
 <!-- Version diff reference list -->
-[unreleased]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.21.0.rc.0...master
-[1.21.0.rc.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.20.1...v1.21.0.rc.0
+[unreleased]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.21.0...master
+[1.21.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.20.1...v1.21.0
 [1.20.1]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.18.0...v1.19.0
