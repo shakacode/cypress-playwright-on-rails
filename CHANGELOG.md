@@ -9,7 +9,6 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [1.21.0] - 2026-12-01
 
-
 ### Breaking
 - **Minimum Ruby version**: Raised `required_ruby_version` to `>= 3.0.0`. Ruby 2.x is no longer supported. [PR 193](https://github.com/shakacode/cypress-playwright-on-rails/pull/193) by [justin808](https://github.com/justin808).
 - **Safer `use_middleware` default**: The library default is now disabled when `Rails.env` is production instead of unconditionally enabled. Apps that relied on the implicit default to mount the middleware in production must set `c.use_middleware = true` explicitly; the generated initializer already assigns it. [PR 253](https://github.com/shakacode/cypress-playwright-on-rails/pull/253) by [justin808](https://github.com/justin808).
@@ -29,6 +28,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Installing from a git source**: The `e2e_on_rails` alias gemspec now loads when Bundler checks the gem out from git (`gem 'cypress-on-rails', git: ...`), where it rewrites the parent gemspec's `required_ruby_version` as `Gem::Requirement.new(...)`; before, `bundle install` failed with "Unable to read required_ruby_version". [PR 270](https://github.com/shakacode/cypress-playwright-on-rails/pull/270) by [alextakitani](https://github.com/alextakitani).
 - **State reset with reloading disabled**: `/cypress_rails_reset_state` no longer returns 500 on Rails 7.0+ with reloading disabled (the default test environment) or on Rails 6.1 with `cache_classes = true`; the autoloader clear now runs only when the application reloads code. [PR 255](https://github.com/shakacode/cypress-playwright-on-rails/pull/255) by [justin808](https://github.com/justin808).
+
 ## [1.20.1] - 2026-07-10
 
 ### Fixed
