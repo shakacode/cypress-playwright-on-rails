@@ -49,8 +49,8 @@ user fail before that, leaving the session as it was.
 ## How it works
 
 The helpers send the `log_in` app command, `e2e/app_commands/log_in.rb`, which the install generator
-creates. Like every app command, it runs inside the cypress-on-rails middleware and can read the
-`request` that sent it. It finds the user and signs them in through Warden, so the session cookie is
+creates. Like every app command, it runs inside the cypress-on-rails middleware, and the built-in
+command executor gives it the `request` that sent it. It finds the user and signs them in through Warden, so the session cookie is
 set on the response to that command. Then the helper opens `redirect_to` in the signed-in browser.
 
 The command needs Rails' session middleware and Warden's middleware (added by Devise) to run before the

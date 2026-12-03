@@ -8,8 +8,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Sign in a user from a test**: New `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) helpers sign a Devise user in by `email` or `id`, optionally in a given `scope` or `model`, through a generated `app_commands/log_in.rb`. See `docs/authentication.md`, including how existing installs add them.
-- App command files can now read the `request` that sent them.
+- **Sign in a user from a test**: New `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) helpers sign a Devise user in by `email` or `id`, optionally in a given `scope` or `model`, through a generated `app_commands/log_in.rb`. See `docs/authentication.md`, including how existing installs add them. A `forceLogin` written from the earlier docs is replaced when the support files are regenerated, and the generated one needs an `email` or `id`. [PR 282](https://github.com/shakacode/cypress-playwright-on-rails/pull/282) by [Seifeldin7](https://github.com/Seifeldin7).
+- App command files run by the built-in command executor can now read the `request` that sent them. [PR 282](https://github.com/shakacode/cypress-playwright-on-rails/pull/282) by [Seifeldin7](https://github.com/Seifeldin7).
 
 ## [1.21.0] - 2026-12-01
 
