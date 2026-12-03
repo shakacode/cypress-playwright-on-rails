@@ -59,7 +59,8 @@ cd test
 cp -fv ../../playwright.config.js .
 npx playwright install-deps
 npx playwright install
-npx playwright test test/playwright
+# One worker: the specs share one database, and force_login.spec.js creates rows another worker's clean would delete.
+npx playwright test test/playwright --workers=1
 # npx playwright show-report
 
 echo '-- stop rails server'
