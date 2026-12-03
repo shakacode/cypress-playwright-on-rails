@@ -67,6 +67,16 @@ config, and Playwright's `forceLogin` needs `use.baseURL` in `playwright.config.
 redirects. If you set `api_prefix`, prefix the command path in your `support/on-rails.js`: the
 `/__e2e__/command` URL in Cypress's `appCommands`, or `commandPath` for Playwright.
 
+## Known limitations
+
+- **Multi-tenant apps:** `email` lookup ignores Devise `request_keys` such as `subdomain`, so with the
+  same email in two tenants it can pick the wrong user. Pass `id` instead.
+- **Switching users in one test:** a remember-me cookie from the earlier user can survive a refused
+  sign-in. Cypress and Playwright clear cookies between tests, so this only matters within a test.
+- **Cookies the browser rejects:** the command reports success once the session holds the user, so a
+  session cookie the browser then drops, such as a `secure` cookie over plain HTTP, leaves the test
+  signed out without an error.
+
 ## Apps installed before `forceLogin`
 
 The install generator only adds these files to new installs. To add them to an existing install:
