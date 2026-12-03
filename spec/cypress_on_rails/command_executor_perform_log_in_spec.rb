@@ -84,6 +84,19 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     expect(warden.signed_in).to be_nil
   end
 
+  it 'fails with the details when a Warden hook throws :warden' do
+    warden.throw_after_set_user = { scope: :user, message: :timeout }
+    expect { run({ 'email' => 'user@example.com' }) }
+      .to raise_error(RuntimeError, /hook refused to sign in User .*\(\{.*timeout.*\}\)/)
+  end
+
+  it 'fails when the scope signs in a different model than the one given' do
+    expect { run({ 'email' => 'shopper@example.com', 'model' => 'Spree::User', 'scope' => 'user' }) }
+      .to raise_error(ArgumentError, 'log_in: Devise scope :user signs in User, not Spree::User. ' \
+                                     'Pass a matching scope and model, or only one of them.')
+    expect(warden.signed_in).to be_nil
+  end
+
   it 'fails when a Warden hook signs the user out again' do
     warden.sign_out_after_set_user = true
     expect { run({ 'email' => 'user@example.com' }) }

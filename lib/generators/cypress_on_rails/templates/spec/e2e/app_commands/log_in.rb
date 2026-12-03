@@ -41,6 +41,10 @@ user = model.find_by(finder)
 raise ArgumentError, "log_in: no #{model.name} with #{finder.inspect}" unless user
 
 scope ||= Devise::Mapping.find_scope!(user)
+unless user.is_a?(Devise.mappings[scope].to)
+  raise ArgumentError, "log_in: Devise scope #{scope.inspect} signs in #{Devise.mappings[scope].to.name}, " \
+                       "not #{model.name}. Pass a matching scope and model, or only one of them."
+end
 
 # Devise refuses to sign in an inactive user (unconfirmed, locked, ...) by throwing
 # :warden, which would turn this request into a sign-in redirect. Fail with the reason.
@@ -49,9 +53,20 @@ if user.respond_to?(:active_for_authentication?) && !user.active_for_authenticat
                        "(#{user.inactive_message})"
 end
 
-warden.set_user(user, scope: scope, event: :authentication)
+# An after_set_user hook can refuse the sign-in by throwing :warden, which would
+# otherwise turn this request into a sign-in redirect. Catch it and fail with its details.
+signed_in = false
+refusal = catch(:warden) do
+  warden.set_user(user, scope: scope, event: :authentication)
+  signed_in = true
+  nil
+end
+unless signed_in
+  raise "log_in: a Warden after_set_user hook refused to sign in #{model.name} with " \
+        "#{finder.inspect} (#{refusal.inspect})"
+end
 
-# An after_set_user hook, such as a two-factor check, can sign the user straight back out.
+# A hook can also sign the user straight back out, as a two-factor check might.
 unless warden.user(scope: scope, run_callbacks: false)
   raise "log_in: #{model.name} with #{finder.inspect} was signed out again by a Warden " \
         'after_set_user hook, such as a two-factor check'

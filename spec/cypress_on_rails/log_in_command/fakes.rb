@@ -1,5 +1,5 @@
 # Stand-ins for the parts of Devise and Warden that app_commands/log_in.rb uses,
-# for spec/cypress_on_rails/log_in_command_spec.rb.
+# for spec/cypress_on_rails/command_executor_perform_log_in_spec.rb.
 module LogInCommandFakes
   # A Devise model class: find_by plus Devise's activatable methods.
   class Model
@@ -32,11 +32,13 @@ module LogInCommandFakes
   class Warden
     attr_reader :signed_in
 
-    # Stands in for an after_set_user hook that signs the user out again.
-    attr_accessor :sign_out_after_set_user
+    # Stand in for after_set_user hooks that sign the user out again, or that
+    # refuse the sign-in by throwing :warden with these options.
+    attr_accessor :sign_out_after_set_user, :throw_after_set_user
 
     def set_user(user, options)
       @signed_in = [user, options]
+      throw(:warden, throw_after_set_user) if throw_after_set_user
       @signed_in = nil if sign_out_after_set_user
     end
 
