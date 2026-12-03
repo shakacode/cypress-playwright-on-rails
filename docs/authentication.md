@@ -57,7 +57,8 @@ for a Warden scope set to `store: false`, the command cannot keep the user signe
 
 The helpers send the command only to your Rails server: `cy.forceLogin` needs `baseUrl` in the Cypress
 config, and Playwright's `forceLogin` needs `use.baseURL` in `playwright.config.js` and follows no
-redirects. If you set `api_prefix`, prefix `commandPath` in the Playwright `support/on-rails.js`.
+redirects. If you set `api_prefix`, prefix the command path in your `support/on-rails.js`: the
+`/__e2e__/command` URL in Cypress's `appCommands`, or `commandPath` for Playwright.
 
 ## Apps installed before `forceLogin`
 
@@ -72,10 +73,9 @@ The install generator only adds these files to new installs. To add them to an e
    into yours.
 4. For Playwright, copy the `forceLogin` function from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
-   into yours and add it to the file's `export { ... }` list. It reads three constants defined at the
-   top of that file: `railsBaseURL`, `commandPath` and `cypressOnRailsToken`. Copy any your file
-   lacks. If that file already has a `forceLogin` written from the earlier version of this page,
-   remove it first.
+   into yours and add it to the file's `export { ... }` list. It reads two constants defined at the
+   top of that file, `commandPath` and `cypressOnRailsToken`; copy any your file lacks. If that file
+   already has a `forceLogin` written from the earlier version of this page, remove it first.
 
 ### Replacing a hand-written `forceLogin`
 

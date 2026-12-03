@@ -47,6 +47,9 @@ module LogInCommandFakes
     # Stands in for a request with no session, or a scope with store: false.
     attr_accessor :skip_session
 
+    # Stands in for a before_logout hook that raises this error before the user is deleted.
+    attr_accessor :raise_before_logout
+
     def initialize(session = {})
       @session = session
     end
@@ -61,6 +64,8 @@ module LogInCommandFakes
     end
 
     def logout(scope)
+      raise raise_before_logout if raise_before_logout
+
       @signed_in = nil if @signed_in && @signed_in.last[:scope] == scope
       session.delete(scope)
       (@logged_out ||= []) << scope
@@ -68,7 +73,10 @@ module LogInCommandFakes
 
     def session_serializer
       session = self.session
-      Object.new.tap { |serializer| serializer.define_singleton_method(:fetch) { |scope| session[scope] } }
+      Object.new.tap do |serializer|
+        serializer.define_singleton_method(:fetch) { |scope| session[scope] }
+        serializer.define_singleton_method(:delete) { |scope| session.delete(scope) }
+      end
     end
 
     def user(options)

@@ -91,9 +91,15 @@ begin
           'needs session middleware before the cypress-on-rails middleware, and the ' \
           "#{scope.inspect} scope must not set store: false"
   end
-rescue StandardError
-  warden.logout(scope)
-  raise
+rescue StandardError => e
+  begin
+    warden.logout(scope)
+  ensure
+    # A before_logout hook can raise before Warden deletes the stored user: delete it
+    # anyway, and report the original failure rather than the hook's.
+    warden.session_serializer.delete(scope)
+    raise e
+  end
 end
 
 { 'id' => user.id, 'scope' => scope.to_s }

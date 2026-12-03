@@ -140,6 +140,13 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
       .to raise_error(RuntimeError, /was signed out again by a Warden after_set_user hook/)
   end
 
+  it 'still deletes the stored user and reports the original failure when a before_logout hook raises' do
+    warden.raise_after_set_user = RuntimeError.new('lockout service is down')
+    warden.raise_before_logout = RuntimeError.new('audit log is down')
+    expect { run({ 'email' => 'user@example.com' }) }.to raise_error(RuntimeError, 'lockout service is down')
+    expect(warden.session).to eq({})
+  end
+
   it 'fails when Warden does not store the sign-in in the session' do
     warden.skip_session = true
     expect { run({ 'email' => 'user@example.com' }) }
