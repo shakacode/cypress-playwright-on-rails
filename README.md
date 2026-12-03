@@ -543,6 +543,12 @@ describe('My First Test', () => {
 })
 ```
 
+A command file can read two local variables: `command_options`, the options the test sent, and
+`request`, the `Rack::Request` that sent them (`nil` with a custom command executor).
+
+For apps that use Devise, `cy.forceLogin({ email: 'someuser@mail.com' })` (Cypress) and `forceLogin`
+(Playwright) sign a user in; see [Signing in a user](docs/authentication.md).
+
 ### Example of using scenario with Playwright
 
 Scenarios are named `before` blocks that you can reference in your test.

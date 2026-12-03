@@ -100,6 +100,39 @@ RSpec.describe CypressOnRails::Middleware do
       end
     end
 
+    it 'gives the built-in executor the request that sent the command, so it can change the session' do
+      env['rack.input'] = rack_input(name: 'log_in')
+      env['rack.session'] = {}
+      allow(file).to receive(:exist?).with('spec/e2e/app_commands/log_in.rb').and_return(true)
+      allow(CypressOnRails::CommandExecutor).to receive(:perform) do |_file, _options, request|
+        request.session['user_id'] = 1
+        { id: 1 }
+      end
+
+      response = described_class.new(app, CypressOnRails::CommandExecutor, file).call(env)
+
+      expect(response.first).to eq(201)
+      expect(env['rack.session']).to eq('user_id' => 1)
+    end
+
+    it 'keeps calling a custom executor with only the file and options' do
+      custom_executor = Class.new do
+        def self.calls = (@calls ||= [])
+
+        def self.perform(file, options)
+          calls << [file, options]
+          { id: 1 }
+        end
+      end
+      env['rack.input'] = rack_input(name: 'seed')
+      allow(file).to receive(:exist?).with('spec/e2e/app_commands/seed.rb').and_return(true)
+
+      response = described_class.new(app, custom_executor, file).call(env)
+
+      expect(response.first).to eq(201)
+      expect(custom_executor.calls).to eq([['spec/e2e/app_commands/seed.rb', nil]])
+    end
+
     it 'running multiple commands but one missing' do
       env['rack.input'] = rack_input([{name: 'load_user'}, {name: 'load_sample'}])
       allow(file).to receive(:exist?).with('spec/e2e/app_commands/load_user.rb').and_return(true)

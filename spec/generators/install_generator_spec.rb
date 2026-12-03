@@ -59,6 +59,12 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
       expect(File).to be_directory(commands_path)
     end
 
+    it 'creates the log_in command and the Cypress forceLogin helper' do
+      expect(File).to exist(File.join(destination_root, 'e2e', 'app_commands', 'log_in.rb'))
+      content = File.read(File.join(destination_root, 'e2e', 'cypress', 'support', 'on-rails.js'))
+      expect(content).to include("Cypress.Commands.add('forceLogin'")
+    end
+
     it 'creates cypress support files in framework subdirectory' do
       support_path = File.join(destination_root, 'e2e', 'cypress', 'support', 'index.js')
       expect(File).to exist(support_path)
@@ -111,6 +117,12 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
     it 'creates app_commands directory at install_folder root' do
       commands_path = File.join(destination_root, 'e2e', 'app_commands')
       expect(File).to be_directory(commands_path)
+    end
+
+    it 'creates the log_in command and exports the Playwright forceLogin helper' do
+      expect(File).to exist(File.join(destination_root, 'e2e', 'app_commands', 'log_in.rb'))
+      content = File.read(File.join(destination_root, 'e2e', 'playwright', 'support', 'on-rails.js'))
+      expect(content).to match(/^export \{[^}]*\bforceLogin\b/)
     end
 
     it 'creates playwright support files in framework subdirectory' do

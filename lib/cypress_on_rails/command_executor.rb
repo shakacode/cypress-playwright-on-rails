@@ -3,7 +3,9 @@ require 'cypress_on_rails/configuration'
 module CypressOnRails
   # loads and evals the command files
   class CommandExecutor
-    def self.perform(file,command_options = nil)
+    # Command files can read `command_options` and `request`, the Rack::Request that sent
+    # them (nil outside the middleware or through a custom executor).
+    def self.perform(file, command_options = nil, request = nil)
       load_e2e_helper
       file_data = File.read(file)
       # Intentional: executes test-only Ruby commands sent from Cypress/Playwright via the local middleware.
