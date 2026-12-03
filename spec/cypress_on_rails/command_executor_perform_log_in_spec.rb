@@ -44,6 +44,19 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     expect(warden.signed_in).to eq([User.find_by(id: 1), { scope: :user, event: :authentication }])
   end
 
+  it 'draws lazily loaded Rails routes before reading the Devise scopes' do
+    # Like a fresh Rails 8 server: devise_for has not run, so there are no mappings until routes are drawn.
+    drawn = { user: mapping(User), spree_user: mapping(Spree::User), admin: mapping(User) }
+    mappings = {}
+    Devise.define_singleton_method(:mappings) { mappings }
+    application = Object.new
+    application.define_singleton_method(:reload_routes_unless_loaded) { mappings.replace(drawn) }
+    stub_const('Rails', Module.new)
+    Rails.define_singleton_method(:application) { application }
+
+    expect(run({ 'email' => 'user@example.com', 'scope' => 'admin' })).to eq('id' => 1, 'scope' => 'admin')
+  end
+
   it 'finds the user by id' do
     run({ 'id' => 1 })
     expect(warden.signed_in.first.email).to eq('user@example.com')

@@ -18,6 +18,11 @@ unless warden
         'middleware, and Warden::Manager (added by Devise) must come before it in the middleware stack.'
 end
 
+# Rails 8 draws routes lazily in development and test, and devise_for fills Devise.mappings while
+# they are drawn. This command can be a fresh server's first request, so draw them now.
+rails_app = Rails.application if defined?(Rails) && Rails.respond_to?(:application)
+rails_app.reload_routes_unless_loaded if rails_app.respond_to?(:reload_routes_unless_loaded)
+
 login_options = (command_options || {}).to_h.transform_keys(&:to_s)
 finder = login_options.slice('email', 'id').reject { |_key, value| value.nil? || value.to_s.empty? }
 raise ArgumentError, 'log_in needs an email or id option' if finder.empty?

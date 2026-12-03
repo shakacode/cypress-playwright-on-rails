@@ -65,7 +65,8 @@ The install generator only adds these files to new installs. To add them to an e
 3. For Playwright, copy the `forceLogin` function from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
    into yours and add it to the file's `export { ... }` list. It reads the `cypressOnRailsToken`
-   constant at the top of that file; installs generated before 1.21.0 lack it, so copy it too.
+   constant at the top of that file; installs generated before 1.21.0 lack it, so copy it too. If that
+   file already has a `forceLogin` written from the earlier version of this page, remove it first.
 
 ### Replacing a hand-written `forceLogin`
 
