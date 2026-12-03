@@ -7,9 +7,6 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Breaking
-- A custom command executor passed to `CypressOnRails::Middleware` now receives the request as a third argument to `perform(file, options, request)`. An executor whose `perform` takes only two arguments must accept the third.
-
 ### Added
 - **Sign in a user from a test**: New `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) helpers sign a Devise user in by `email` or `id`, optionally in a given `scope` or `model`, through a generated `app_commands/log_in.rb`. See `docs/authentication.md`, including how existing installs add them.
 - App command files can now read the `request` that sent them.

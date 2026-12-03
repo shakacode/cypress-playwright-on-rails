@@ -182,8 +182,11 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
   it 'fails when the request has no Warden' do
     expect { run({ 'email' => 'user@example.com' }, Rack::Request.new({})) }
       .to raise_error(RuntimeError, /found no Warden in this request/)
+  end
+
+  it 'fails when it does not receive the request, as through a custom executor' do
     expect { run({ 'email' => 'user@example.com' }, nil) }
-      .to raise_error(RuntimeError, /found no Warden in this request/)
+      .to raise_error(RuntimeError, /did not receive the request/)
   end
 
   it 'fails when Devise is not loaded' do

@@ -54,7 +54,8 @@ creates. Like every app command, it runs inside the cypress-on-rails middleware 
 set on the response to that command. Then the helper opens `redirect_to` in the signed-in browser.
 
 The command needs Rails' session middleware and Warden's middleware (added by Devise) to run before the
-cypress-on-rails middleware, which is the default order in a Rails app. Without session middleware, or
+cypress-on-rails middleware, which is the default order in a Rails app. Only the built-in command
+executor passes the command its `request`, so a custom executor given to the middleware cannot run it. Without session middleware, or
 for a Warden scope set to `store: false`, the command cannot keep the user signed in, so it fails.
 
 The helpers send the command only to your Rails server: `cy.forceLogin` needs `baseUrl` in the Cypress

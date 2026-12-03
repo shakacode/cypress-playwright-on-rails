@@ -12,10 +12,15 @@
 
 raise 'log_in needs Devise. Edit app_commands/log_in.rb to sign users in another way.' unless defined?(Devise)
 
-warden = request && request.env['warden']
+unless request
+  raise 'log_in did not receive the request. It must run through the cypress-on-rails middleware with ' \
+        'its built-in command executor.'
+end
+
+warden = request.env['warden']
 unless warden
-  raise 'log_in found no Warden in this request. It must run through the cypress-on-rails ' \
-        'middleware, and Warden::Manager (added by Devise) must come before it in the middleware stack.'
+  raise 'log_in found no Warden in this request: Warden::Manager (added by Devise) must come before the ' \
+        'cypress-on-rails middleware in the middleware stack.'
 end
 
 # Rails 8 draws routes lazily in development and test, and devise_for fills Devise.mappings while
