@@ -1,7 +1,6 @@
 // Copied into the generated test/cypress/e2e folder by test.sh.
-// Sends log_in directly, to check a failure, with the token header when one is configured.
-// Like support/on-rails.js, it treats only undefined, null and '' as no token: Cypress
-// turns a token of "0" or "false" into a number or a boolean.
+// Sends log_in directly to check failures. Like support/on-rails.js, only undefined, null
+// and '' mean no token, since Cypress turns "0" or "false" into a number or boolean.
 const tokenGiven = (value) => value !== undefined && value !== null && value !== ''
 const logInRequest = (options) => {
   let token = Cypress.env('CYPRESS_ON_RAILS_TOKEN')

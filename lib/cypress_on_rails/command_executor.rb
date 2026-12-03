@@ -3,10 +3,8 @@ require 'cypress_on_rails/configuration'
 module CypressOnRails
   # loads and evals the command files
   class CommandExecutor
-    # A command file can read two local variables: `command_options`, the options the
-    # test sent, and `request`, the Rack::Request that sent them (nil when a command is
-    # run outside the middleware, or through a custom executor passed to it). Through `request` a command can change the session of
-    # the browser that sent it, which is how app_commands/log_in.rb signs a user in.
+    # Command files can read `command_options` and `request`, the Rack::Request that sent
+    # them (nil outside the middleware or through a custom executor).
     def self.perform(file, command_options = nil, request = nil)
       load_e2e_helper
       file_data = File.read(file)

@@ -3,9 +3,7 @@ require 'active_support/core_ext/string/inflections'
 require 'rack'
 require_relative 'log_in_command/fakes'
 
-# Runs the generated app_commands/log_in.rb through CommandExecutor.perform with a
-# stand-in for Devise and Warden. The end-to-end example app in specs_e2e/rails_8
-# signs in through the real Devise.
+# Runs the generated log_in.rb with fake Devise and Warden; specs_e2e/rails_8 uses the real ones.
 RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
   let(:command_file) do
     File.expand_path('../../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/log_in.rb', __dir__)
@@ -87,7 +85,7 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
   end
 
   it 'draws lazily loaded Rails routes before reading the Devise scopes' do
-    # Like a fresh Rails 8 server: devise_for has not run, so there are no mappings until routes are drawn.
+    # Like a fresh Rails 8 server: no mappings until routes are drawn.
     devise_mappings = mappings
     drawn = devise_mappings.dup
     devise_mappings.clear

@@ -1,14 +1,6 @@
-# Signs a user in for the browser that sent this command, so a test can start
-# signed in without filling in the sign-in form. cy.forceLogin (Cypress) and
-# forceLogin (Playwright) call it. It uses Devise; edit this file if your app
-# signs users in another way.
-#
-# Options (send email or id, and scope or model):
-#   email - find the user by email, as the Devise sign-in form does
-#   id    - find the user by primary key
-#   scope - Devise scope to sign in to, such as "user" or "spree_user".
-#           Defaults to Devise's default scope.
-#   model - model class name, such as "Account". Signs in to that model's scope.
+# Signs a Devise user in for the browser that sent this command; cy.forceLogin and
+# forceLogin call it. Edit it if your app signs users in another way.
+# Options: email or id, and optionally scope (default: Devise's default scope) or model.
 
 raise 'log_in needs Devise. Edit app_commands/log_in.rb to sign users in another way.' unless defined?(Devise)
 
@@ -23,8 +15,7 @@ unless warden
         'cypress-on-rails middleware in the middleware stack.'
 end
 
-# Rails 8 draws routes lazily in development and test, and devise_for fills Devise.mappings while
-# they are drawn. This command can be a fresh server's first request, so draw them now.
+# Rails 8 draws routes lazily, and Devise.mappings stays empty until they are drawn.
 rails_app = Rails.application if defined?(Rails) && Rails.respond_to?(:application)
 rails_app.reload_routes_unless_loaded if rails_app.respond_to?(:reload_routes_unless_loaded)
 
@@ -46,8 +37,7 @@ finder = login_options.slice('email', 'id')
 user = if finder.key?('id')
          model.find_by(model.primary_key => finder['id'])
        elsif finder.key?('email')
-         # The finder Devise's sign-in form uses, with its case and whitespace handling. Models without
-         # :database_authenticatable (OmniAuth or passwordless sign-in) have only the general one.
+         # The sign-in form's finder; models without :database_authenticatable have only the general one.
          finder_method = model.respond_to?(:find_for_database_authentication) ? :find_for_database_authentication : :find_for_authentication
          model.public_send(finder_method, email: finder['email'])
        else
@@ -57,26 +47,23 @@ raise ArgumentError, "log_in: no #{model.name} with #{finder.inspect}" unless us
 
 scope ||= Devise::Mapping.find_scope!(user)
 
-# Start from a signed-out scope, so nothing an earlier user left in this browser's session carries over.
+# Start signed out, so nothing an earlier user left in the session carries over.
 warden.logout(scope)
 begin
-  # A Warden hook can refuse the sign-in by throwing :warden, as Devise does for an unconfirmed or
-  # locked user. Uncaught, that would turn this request into a sign-in redirect.
+  # Hooks refuse a sign-in (unconfirmed, locked) by throwing :warden.
   result = catch(:warden) do
     warden.set_user(user, scope: scope, event: :authentication)
     :signed_in
   end
   raise "log_in: Warden refused to sign in #{model.name} with #{finder.inspect} (#{result.inspect})" unless result == :signed_in
 
-  # The next request reads the user from the session.
   unless warden.session_serializer.fetch(scope) == user
     raise "log_in: #{model.name} with #{finder.inspect} is not signed in. A Warden hook (such as a two-factor " \
           'check) signed them out, the app has no session middleware before the cypress-on-rails middleware, ' \
           "or the #{scope.inspect} scope sets store: false."
   end
 rescue StandardError
-  # Warden stores the user before its hooks run. Delete them from the session directly, rather than
-  # through logout, whose hooks could fail too, so the browser stays signed out.
+  # Warden stored the user before its hooks ran. Delete them directly, since logout hooks could fail too.
   warden.session_serializer.delete(scope)
   raise
 end

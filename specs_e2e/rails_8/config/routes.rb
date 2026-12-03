@@ -1,6 +1,6 @@
 Rails.application.routes.draw do
   resources :posts
-  # Two Devise scopes on one model, so the forceLogin specs can show the scope option at work.
+  # Two scopes on one model, for the forceLogin scope option.
   devise_for :users, skip: :all
   devise_for :admins, class_name: 'User', skip: :all
   get 'signed_in' => 'signed_in#show'

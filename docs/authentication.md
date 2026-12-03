@@ -58,6 +58,10 @@ cypress-on-rails middleware, which is the default order in a Rails app. Only the
 executor passes the command its `request`, so a custom executor given to the middleware cannot run it. Without session middleware, or
 for a Warden scope set to `store: false`, the command cannot keep the user signed in, so it fails.
 
+Anyone who can send app commands can sign in as any user, as they can already run any command.
+Keep the middleware out of production and set `middleware_token` on any shared server; see the
+[security model](../README.md#security-model).
+
 The helpers send the command only to your Rails server: `cy.forceLogin` needs `baseUrl` in the Cypress
 config, and Playwright's `forceLogin` needs `use.baseURL` in `playwright.config.js` and follows no
 redirects. If you set `api_prefix`, prefix the command path in your `support/on-rails.js`: the

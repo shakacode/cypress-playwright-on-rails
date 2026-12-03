@@ -1,5 +1,4 @@
-# Stand-ins for the parts of Devise and Warden that app_commands/log_in.rb uses,
-# for spec/cypress_on_rails/command_executor_perform_log_in_spec.rb.
+# Stand-ins for the parts of Devise and Warden that app_commands/log_in.rb uses.
 module LogInCommandFakes
   # A Devise model class with the finders log_in uses.
   class Model
@@ -36,19 +35,17 @@ module LogInCommandFakes
     end
   end
 
-  # A Warden proxy. Like Warden, set_user stores the user in the session (unless
-  # skip_session) before the after_set_user hooks run, and logout clears the scope.
+  # A Warden proxy: set_user stores the user before its hooks run, as Warden does.
   class Warden
     attr_reader :session
 
-    # Stand in for after_set_user hooks that throw :warden with these options, raise
-    # this error, or sign the user out again.
+    # after_set_user hooks that throw :warden, raise, or sign the user out again.
     attr_accessor :throw_after_set_user, :raise_after_set_user, :sign_out_after_set_user
 
-    # Stands in for a request with no session, or a scope with store: false.
+    # No session, or a scope with store: false.
     attr_accessor :skip_session
 
-    # Stands in for a before_logout hook that raises this error once a user has been set.
+    # A before_logout hook that raises once a user has been set.
     attr_accessor :raise_before_logout_after_set_user
 
     def initialize

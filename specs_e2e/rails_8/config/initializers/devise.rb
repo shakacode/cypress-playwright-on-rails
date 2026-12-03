@@ -4,9 +4,8 @@ Devise.setup do |config|
   config.mailer_sender = 'e2e@example.com'
 end
 
-# For the forceLogin e2e specs: refuses one user after Warden has stored them, without signing
-# them out, the way a two-factor or lockout hook might, so the specs can check that the browser
-# stays signed out.
+# Refuses one user after Warden stored them, like a two-factor hook, so the forceLogin specs can
+# check the browser stays signed out.
 Warden::Manager.after_set_user(only: :authentication) do |user, _auth, _opts|
   throw(:warden, message: :refused_for_test) if user.email == 'refused@example.com'
 end
