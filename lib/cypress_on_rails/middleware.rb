@@ -67,7 +67,7 @@ module CypressOnRails
 
       if missing_command.nil?
         begin
-          results = commands.map { |command| @command_executor.perform(command.file_path, command.options) }
+          results = commands.map { |command| @command_executor.perform(command.file_path, command.options, req) }
 
           begin
             output = results.to_json

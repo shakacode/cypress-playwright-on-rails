@@ -1,0 +1,104 @@
+require 'cypress_on_rails/command_executor'
+require 'active_support/core_ext/string/inflections'
+require 'rack'
+require_relative 'log_in_command/fakes'
+
+# Runs the generated app_commands/log_in.rb through CommandExecutor.perform with a
+# stand-in for Devise and Warden. The end-to-end example app in specs_e2e/rails_8
+# signs in through the real Devise.
+RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
+  let(:command_file) do
+    File.expand_path('../../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/log_in.rb', __dir__)
+  end
+  let(:warden) { LogInCommandFakes::Warden.new }
+  let(:request) { Rack::Request.new('warden' => warden) }
+
+  def mapping(model)
+    Struct.new(:to).new(model)
+  end
+
+  def run(options, command_request = request)
+    CypressOnRails::CommandExecutor.perform(command_file, options, command_request)
+  end
+
+  before do
+    CypressOnRails.configuration.install_folder = "#{__dir__}/command_executor"
+
+    stub_const('User', Class.new(LogInCommandFakes::Model) { def self.name = 'User' })
+    stub_const('Spree::User', Class.new(LogInCommandFakes::Model) { def self.name = 'Spree::User' })
+    User.records.replace([User.new(id: 1, email: 'user@example.com'),
+                          User.new(id: 2, email: 'pending@example.com', active: false)])
+    Spree::User.records.replace([Spree::User.new(id: 7, email: 'shopper@example.com')])
+
+    mappings = { user: mapping(User), spree_user: mapping(Spree::User), admin: mapping(User) }
+    stub_const('Devise', Module.new)
+    Devise.define_singleton_method(:mappings) { mappings }
+    stub_const('Devise::Mapping', Class.new)
+    Devise::Mapping.define_singleton_method(:find_scope!) do |user|
+      mappings.find { |_scope, mapping| user.is_a?(mapping.to) }.first
+    end
+  end
+
+  it 'signs the user in to the scope Devise maps to the default User model' do
+    expect(run({ 'email' => 'user@example.com' })).to eq('id' => 1, 'scope' => 'user')
+    expect(warden.signed_in).to eq([User.find_by(id: 1), { scope: :user, event: :authentication }])
+  end
+
+  it 'finds the user by id' do
+    run({ 'id' => 1 })
+    expect(warden.signed_in.first.email).to eq('user@example.com')
+  end
+
+  it "uses the scope's model when only a scope is given" do
+    expect(run({ 'email' => 'shopper@example.com', 'scope' => 'spree_user' })).to eq('id' => 7, 'scope' => 'spree_user')
+    expect(warden.signed_in.last).to eq(scope: :spree_user, event: :authentication)
+  end
+
+  it 'finds the scope from a model given alone' do
+    expect(run({ 'email' => 'shopper@example.com', 'model' => 'Spree::User' })).to eq('id' => 7, 'scope' => 'spree_user')
+  end
+
+  it 'signs in to the scope given even when the model maps to another one first' do
+    expect(run({ 'email' => 'user@example.com', 'scope' => 'admin' })).to eq('id' => 1, 'scope' => 'admin')
+  end
+
+  it 'names the known scopes when the scope is unknown' do
+    expect { run({ 'email' => 'user@example.com', 'scope' => 'customer' }) }
+      .to raise_error(ArgumentError, /unknown Devise scope :customer. Known scopes: :user, :spree_user, :admin/)
+    expect(warden.signed_in).to be_nil
+  end
+
+  it 'fails without an email or id' do
+    expect { run({ 'email' => '' }) }.to raise_error(ArgumentError, 'log_in needs an email or id option')
+    expect { run(nil) }.to raise_error(ArgumentError, 'log_in needs an email or id option')
+  end
+
+  it 'fails when no user matches' do
+    expect { run({ 'email' => 'nobody@example.com' }) }
+      .to raise_error(ArgumentError, /log_in: no User with \{"email" ?=> ?"nobody@example.com"\}/)
+  end
+
+  it 'fails with the reason when Devise would refuse the user' do
+    expect { run({ 'email' => 'pending@example.com' }) }
+      .to raise_error(ArgumentError, /cannot sign in \(unconfirmed\)/)
+    expect(warden.signed_in).to be_nil
+  end
+
+  it 'fails when a Warden hook signs the user out again' do
+    warden.sign_out_after_set_user = true
+    expect { run({ 'email' => 'user@example.com' }) }
+      .to raise_error(RuntimeError, /was signed out again by a Warden after_set_user hook/)
+  end
+
+  it 'fails when the request has no Warden' do
+    expect { run({ 'email' => 'user@example.com' }, Rack::Request.new({})) }
+      .to raise_error(RuntimeError, /found no Warden in this request/)
+    expect { run({ 'email' => 'user@example.com' }, nil) }
+      .to raise_error(RuntimeError, /found no Warden in this request/)
+  end
+
+  it 'fails when Devise is not loaded' do
+    hide_const('Devise')
+    expect { run({ 'email' => 'user@example.com' }) }.to raise_error(RuntimeError, /log_in needs Devise/)
+  end
+end

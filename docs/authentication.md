@@ -1,83 +1,67 @@
-# Example for Authenticating a User
+# Signing in a user
 
-In `config/routes.rb`:
-```rb
-Rails.application.routes.draw do
-  # ...... your other routes
-  unless Rails.env.production?
-    scope path: "/__cypress__", controller: 'cypress' do
-      post "forceLogin", action: 'force_login'
-    end
-  end
-end
-```
+Tests usually need a signed-in user, and filling in the sign-in form in every test is slow.
+For apps that use [Devise](https://github.com/heartcombo/devise), the generated helpers sign a
+user in directly: `cy.forceLogin` for Cypress and `forceLogin` for Playwright.
 
-`app/controllers/cypress_controller.rb`:
-```rb
-class CypressController < ApplicationController
-  skip_before_action :verify_authenticity_token
-
-  def force_login
-    if params[:email].present?
-      user = User.find_by!(email: params.require(:email))
-    else
-      user = User.first!
-    end
-    sign_in(user)
-    redirect_to URI.parse(params.require(:redirect_to)).path
-  end
-end
-```
-
-In `cypress/support/on-rails.js`:
-```js
-Cypress.Commands.add('forceLogin', (details) => {
-  if (!details) {
-    details = {}
-  }
-
-  if (!details.redirect_to) {
-    details.redirect_to = '/'
-  }
-
-  cy.visit('__cypress__/forceLogin',
-    { method: 'POST', body: { email: details.email, redirect_to: details.redirect_to } })
-})
-```
-
-Examples of usage in Cypress specs:
-```js
-cy.forceLogin()
-cy.forceLogin({redirect_to: '/profile'})
-cy.forceLogin({email: 'someuser@mail.com'})
-```
-
-In `playwright/support/on-rails.js`:
+## Cypress
 
 ```js
-async function forceLogin(page, { email, redirect_to = '/' }) {
-    // Validate inputs
-    if (typeof email !== 'string'  || typeof redirect_to !== 'string') {
-        throw new Error('Invalid input: email and redirect_to must be non-empty strings');
-    }
+cy.forceLogin({ email: 'someuser@mail.com' })
+cy.forceLogin({ email: 'someuser@mail.com', redirect_to: '/profile' })
+cy.forceLogin({ id: 1 })
 
-    const response = await page.request.post('/__e2e__/force_login', {
-        data: { email: email, redirect_to: redirect_to },
-        headers: { 'Content-Type': 'application/json' }
-    });
+// A Devise scope other than :user, such as Solidus's :spree_user
+cy.forceLogin({ email: 'someuser@mail.com', scope: 'spree_user' })
 
-    // Handle response based on status code
-    if (response.ok()) {
-        await page.goto(redirect_to);
-    } else {
-        // Throw an exception for specific error statuses
-        throw new Error(`Login failed with status: ${response.status()}`);
-    }
-}
+// A model other than User
+cy.forceLogin({ email: 'someuser@mail.com', model: 'Account' })
 ```
 
-Examples of usage in Playwright specs:
+## Playwright
+
 ```js
-await forceLogin(page, { email: 'someuser@mail.com', redirect_to: '/profile' });
+import { forceLogin } from '../support/on-rails'
 
+await forceLogin(page, { email: 'someuser@mail.com', redirect_to: '/profile' })
+await forceLogin(page, { email: 'someuser@mail.com', scope: 'spree_user' })
 ```
+
+## Options
+
+| Option        | Meaning |
+|---------------|---------|
+| `email`, `id` | Which user to sign in. Send one of them. |
+| `scope`       | The Devise scope, as in `devise_for :spree_users` → `spree_user`. Defaults to the scope Devise maps to the user's model. Use it when one model is mapped to more than one scope. |
+| `model`       | The model class name. Defaults to the scope's model, otherwise `User`. |
+| `redirect_to` | The page to open after signing in. Defaults to `/`. |
+
+The helper yields (Cypress) or returns (Playwright) `{ id, scope }`.
+
+The test fails with a readable message when the user does not exist, the scope is unknown, Devise would
+refuse the user (for example an unconfirmed or locked account), or Devise is not loaded.
+
+## How it works
+
+The helpers send the `log_in` app command, `e2e/app_commands/log_in.rb`, which the install generator
+creates. Like every app command, it runs inside the cypress-on-rails middleware and can read the
+`request` that sent it. It finds the user and signs them in through Warden, so the session cookie is
+set on the response to that command. Then the helper opens `redirect_to` in the signed-in browser.
+
+The command needs Warden's middleware (added by Devise) to run before the cypress-on-rails middleware,
+which is the default order in a Rails app.
+
+## Apps installed before `forceLogin`
+
+The install generator only adds these files to new installs. To add them to an existing install, copy
+[`log_in.rb`](../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/log_in.rb) into your
+`app_commands` folder, and copy `forceLogin` from the generated
+[Cypress](../lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js) or
+[Playwright](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js) helpers
+into your `support/on-rails.js`.
+
+## Other authentication libraries
+
+`log_in.rb` is an ordinary app command in your project. If your app does not use Devise, edit it to
+sign the user in your own way through `request.session` or `request.env`. `cy.forceLogin` and
+`forceLogin` keep working as long as the command signs the user in on that request.
