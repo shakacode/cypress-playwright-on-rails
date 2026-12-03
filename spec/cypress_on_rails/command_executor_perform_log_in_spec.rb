@@ -127,6 +127,19 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     expect(warden.session).to eq({})
   end
 
+  it 'leaves the session as it was when the options are wrong or the user is missing' do
+    earlier = User.new(id: 3, email: 'earlier@example.com')
+    warden.session[:user] = earlier
+    expect { run({ 'email' => 'nobody@example.com' }) }.to raise_error(ArgumentError, /no User/)
+    expect(warden.session).to eq(user: earlier)
+  end
+
+  it 'fails readably when Devise has no scopes' do
+    mappings.clear
+    expect { run({ 'email' => 'user@example.com' }) }
+      .to raise_error(RuntimeError, 'log_in: Devise has no scopes. Add devise_for to your routes.')
+  end
+
   it 'fails when a Warden hook signs the user out again' do
     warden.sign_out_after_set_user = true
     expect { run({ 'email' => 'user@example.com' }) }

@@ -32,14 +32,16 @@ if scope && !Devise.mappings.key?(scope)
                        "Known scopes: #{Devise.mappings.keys.map(&:inspect).join(', ')}"
 end
 scope ||= Devise.default_scope unless login_options.key?('model')
+raise 'log_in: Devise has no scopes. Add devise_for to your routes.' unless scope || login_options.key?('model')
+
 model = scope ? Devise.mappings[scope].to : login_options['model'].constantize
 
 finder = login_options.slice('email', 'id')
 user = if finder.key?('id')
          model.find_by(model.primary_key => finder['id'])
        elsif finder.key?('email')
-         # Applies Devise's case_insensitive_keys and strip_whitespace_keys, as the sign-in form does.
-         model.find_for_authentication(email: finder['email'])
+         # The finder Devise's sign-in form uses, with its case and whitespace handling.
+         model.find_for_database_authentication(email: finder['email'])
        else
          raise ArgumentError, 'log_in needs an email or id option'
        end
@@ -65,8 +67,9 @@ begin
           "or the #{scope.inspect} scope sets store: false."
   end
 rescue StandardError
-  # Warden stores the user before its hooks run: sign them out again, so the browser stays signed out.
-  warden.logout(scope)
+  # Warden stores the user before its hooks run. Delete them from the session directly, rather than
+  # through logout, whose hooks could fail too, so the browser stays signed out.
+  warden.session_serializer.delete(scope)
   raise
 end
 

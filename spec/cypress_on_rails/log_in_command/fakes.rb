@@ -21,7 +21,7 @@ module LogInCommandFakes
     end
 
     # Like Devise with its default case_insensitive_keys and strip_whitespace_keys.
-    def self.find_for_authentication(conditions)
+    def self.find_for_database_authentication(conditions)
       find_by(conditions.transform_values { |value| value.to_s.strip.downcase })
     end
 
@@ -62,7 +62,10 @@ module LogInCommandFakes
 
     def session_serializer
       session = self.session
-      Object.new.tap { |serializer| serializer.define_singleton_method(:fetch) { |scope| session[scope] } }
+      Object.new.tap do |serializer|
+        serializer.define_singleton_method(:fetch) { |scope| session[scope] }
+        serializer.define_singleton_method(:delete) { |scope| session.delete(scope) }
+      end
     end
   end
 end

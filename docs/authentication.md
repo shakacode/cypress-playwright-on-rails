@@ -31,17 +31,20 @@ await forceLogin(page, { email: 'someuser@mail.com', scope: 'admin' })
 
 | Option        | Meaning |
 |---------------|---------|
-| `email`, `id` | Which user to sign in. Send one of them. `email` is matched as Devise's sign-in form matches it. |
+| `email`, `id` | Which user to sign in. Send one of them. `email` is looked up with the finder Devise's sign-in form uses. |
 | `scope`       | The Devise scope, as in `devise_for :admins` → `admin`. Defaults to Devise's default scope, the first `devise_for` in your routes. |
 | `model`       | A model class name, instead of `scope`. Signs in to that model's scope. |
 | `redirect_to` | The page to open after signing in. Defaults to `/`. |
 
 The helper yields (Cypress) or returns (Playwright) `{ id, scope }`.
 
-The command signs the scope out before signing the user in. The test fails with a readable message when
-the user does not exist, the scope is unknown, Devise or another Warden hook refuses the sign-in (for
-example an unconfirmed or locked account, or a two-factor check), the user is not kept in the session,
-or Devise is not loaded. A failed sign-in leaves the browser signed out of that scope.
+The test fails with a readable message when the user does not exist, the scope is unknown, Devise or
+another Warden hook refuses the sign-in (for example an unconfirmed or locked account, or a two-factor
+check), the user is not kept in the session, or Devise is not loaded.
+
+Once the user is found, the command signs the scope out before signing them in, and if Warden then
+refuses or drops the sign-in, the browser is left signed out of that scope. Wrong options or a missing
+user fail before that, leaving the session as it was.
 
 ## How it works
 
