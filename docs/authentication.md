@@ -67,6 +67,14 @@ The install generator only adds these files to new installs. To add them to an e
    into yours and add it to the file's `export { ... }` list. It reads the `cypressOnRailsToken`
    constant at the top of that file; installs generated before 1.21.0 lack it, so copy it too.
 
+### Replacing a hand-written `forceLogin`
+
+Earlier versions of this page showed how to write your own `forceLogin` command and controller. If you
+did that, regenerating the support files, or importing the generated `on-rails.js` after your own
+command, replaces your command with the generated one. The generated helper does not use your
+controller, and it needs an `email` or `id`, so a bare `cy.forceLogin()` that signed in the first user
+now fails. Pass the user explicitly, or keep your own command under another name.
+
 ## Other authentication libraries
 
 `log_in.rb` is an ordinary app command in your project. If your app does not use Devise, edit it to
