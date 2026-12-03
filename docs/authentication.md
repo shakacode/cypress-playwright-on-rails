@@ -55,8 +55,9 @@ The command needs Rails' session middleware and Warden's middleware (added by De
 cypress-on-rails middleware, which is the default order in a Rails app. Without session middleware, or
 for a Warden scope set to `store: false`, the command cannot keep the user signed in, so it fails.
 
-The Playwright helper posts to the same Rails server as `appCommands` (`use.baseURL` in
-`playwright.config.js`). If you set `api_prefix`, prefix `commandPath` in `support/on-rails.js`.
+The helpers send the command only to your Rails server: `cy.forceLogin` needs `baseUrl` in the Cypress
+config, and Playwright's `forceLogin` needs `use.baseURL` in `playwright.config.js` and follows no
+redirects. If you set `api_prefix`, prefix `commandPath` in the Playwright `support/on-rails.js`.
 
 ## Apps installed before `forceLogin`
 
@@ -71,9 +72,10 @@ The install generator only adds these files to new installs. To add them to an e
    into yours.
 4. For Playwright, copy the `forceLogin` function from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
-   into yours and add it to the file's `export { ... }` list. It reads the `cypressOnRailsToken`
-   constant at the top of that file; installs generated before 1.21.0 lack it, so copy it too. If that
-   file already has a `forceLogin` written from the earlier version of this page, remove it first.
+   into yours and add it to the file's `export { ... }` list. It reads three constants defined at the
+   top of that file: `railsBaseURL`, `commandPath` and `cypressOnRailsToken`. Copy any your file
+   lacks. If that file already has a `forceLogin` written from the earlier version of this page,
+   remove it first.
 
 ### Replacing a hand-written `forceLogin`
 

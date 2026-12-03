@@ -7,6 +7,7 @@ test.describe('forceLogin', () => {
     await app('clean')
     await appEval("User.create!(email: 'person@example.com', password: 'password123')")
     await appEval("User.create!(email: 'refused@example.com', password: 'password123')")
+    await appEval("User.create!(email: 'raising@example.com', password: 'password123')")
   })
 
   test('signs the user in to the scope of their model and opens redirect_to', async ({ page }) => {
@@ -34,6 +35,14 @@ test.describe('forceLogin', () => {
   test('leaves the browser signed out when a Warden hook refuses the sign-in', async ({ page }) => {
     await expect(forceLogin(page, { email: 'refused@example.com' }))
       .rejects.toThrow(/forceLogin failed with status 500: log_in: a Warden after_set_user hook refused/)
+
+    await page.goto('/signed_in')
+    await expect(page.locator('body')).toHaveText('user: none, admin: none')
+  })
+
+  test('leaves the browser signed out when a Warden hook raises', async ({ page }) => {
+    await expect(forceLogin(page, { email: 'raising@example.com' }))
+      .rejects.toThrow(/forceLogin failed with status 500: hook failed for test/)
 
     await page.goto('/signed_in')
     await expect(page.locator('body')).toHaveText('user: none, admin: none')

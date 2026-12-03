@@ -42,6 +42,7 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
   it 'signs the user in to the scope Devise maps to the default User model' do
     expect(run({ 'email' => 'user@example.com' })).to eq('id' => 1, 'scope' => 'user')
     expect(warden.signed_in).to eq([User.find_by(id: 1), { scope: :user, event: :authentication }])
+    expect(warden.session).to eq(user: User.find_by(id: 1))
   end
 
   it 'draws lazily loaded Rails routes before reading the Devise scopes' do
@@ -115,7 +116,14 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     expect { run({ 'email' => 'user@example.com' }) }
       .to raise_error(RuntimeError, /hook refused to sign in User .*\(\{.*timeout.*\}\)/)
     # Warden stores the user before the hooks run, so the refusal must sign them out again.
-    expect(warden.signed_in).to be_nil
+    expect(warden.session).to eq({})
+    expect(warden.logged_out).to eq([:user])
+  end
+
+  it 'signs the user out again and re-raises when a Warden hook raises' do
+    warden.raise_after_set_user = RuntimeError.new('lockout service is down')
+    expect { run({ 'email' => 'user@example.com' }) }.to raise_error(RuntimeError, 'lockout service is down')
+    expect(warden.session).to eq({})
     expect(warden.logged_out).to eq([:user])
   end
 
@@ -135,7 +143,16 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
   it 'fails when Warden does not store the sign-in in the session' do
     warden.skip_session = true
     expect { run({ 'email' => 'user@example.com' }) }
-      .to raise_error(RuntimeError, /for this request only. Warden did not store the sign-in in the session/)
+      .to raise_error(RuntimeError, /Warden did not store User with .* in the session/)
+  end
+
+  it 'fails, and signs the scope out, when the session still holds another user' do
+    other_user = User.new(id: 3, email: 'other@example.com')
+    warden.session[:user] = other_user
+    warden.skip_session = true
+    expect { run({ 'email' => 'user@example.com' }) }
+      .to raise_error(RuntimeError, /Warden did not store User with .* in the session/)
+    expect(warden.session).to eq({})
   end
 
   it 'fails when the request has no Warden' do

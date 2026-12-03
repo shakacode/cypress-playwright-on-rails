@@ -35,33 +35,40 @@ module LogInCommandFakes
     end
   end
 
-  # A Warden proxy that records who was signed in to which scope.
+  # A Warden proxy. Like Warden, set_user stores the user in the session (unless
+  # skip_session) before running the after_set_user hooks, and logout clears both.
   class Warden
-    attr_reader :signed_in, :logged_out
+    attr_reader :signed_in, :logged_out, :session
 
-    # Stand in for after_set_user hooks that sign the user out again, or that
-    # refuse the sign-in by throwing :warden with these options.
-    attr_accessor :sign_out_after_set_user, :throw_after_set_user
+    # Stand in for after_set_user hooks that sign the user out again, that refuse the
+    # sign-in by throwing :warden with these options, or that raise this error.
+    attr_accessor :sign_out_after_set_user, :throw_after_set_user, :raise_after_set_user
 
     # Stands in for a request with no session, or a scope with store: false.
     attr_accessor :skip_session
 
-    def session_serializer
-      warden = self
-      Object.new.tap do |serializer|
-        serializer.define_singleton_method(:stored?) { |scope| !warden.skip_session && !warden.user(scope: scope, run_callbacks: false).nil? }
-      end
+    def initialize(session = {})
+      @session = session
     end
 
     def set_user(user, options)
       @signed_in = [user, options]
+      session[options[:scope]] = user unless skip_session
       throw(:warden, throw_after_set_user) if throw_after_set_user
-      @signed_in = nil if sign_out_after_set_user
+      raise raise_after_set_user if raise_after_set_user
+
+      logout(options[:scope]) if sign_out_after_set_user
     end
 
     def logout(scope)
       @signed_in = nil if @signed_in && @signed_in.last[:scope] == scope
+      session.delete(scope)
       (@logged_out ||= []) << scope
+    end
+
+    def session_serializer
+      session = self.session
+      Object.new.tap { |serializer| serializer.define_singleton_method(:fetch) { |scope| session[scope] } }
     end
 
     def user(options)

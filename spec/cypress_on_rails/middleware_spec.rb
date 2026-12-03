@@ -2,7 +2,7 @@ require 'cypress_on_rails/middleware'
 
 RSpec.describe CypressOnRails::Middleware do
   let(:app) { ->(env) { [200, {}, ["app did #{env['PATH_INFO']}"]] } }
-  let(:command_executor) { class_double(CypressOnRails::CommandExecutor) }
+  let(:command_executor) { class_double(CypressOnRails::CommandExecutor, accepts_request?: true) }
   let(:file) { class_double(File) }
   subject { described_class.new(app, command_executor, file) }
 
@@ -113,12 +113,17 @@ RSpec.describe CypressOnRails::Middleware do
       expect(env['rack.session']).to eq('user_id' => 1)
     end
 
-    it 'keeps calling a custom executor that takes only the file and options' do
+    it 'passes the request to the built-in executor' do
+      expect(CypressOnRails::CommandExecutor.accepts_request?).to be(true)
+    end
+
+    it 'keeps calling a custom executor that does not accept the request with the file and options' do
       legacy_executor = Class.new do
         def self.calls = (@calls ||= [])
 
-        def self.perform(file, options)
-          calls << [file, options]
+        # Forwards any arguments, as a decorator might, to a perform(file, options).
+        def self.perform(*args)
+          calls << args
           { id: 1 }
         end
       end

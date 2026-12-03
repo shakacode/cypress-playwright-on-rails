@@ -90,27 +90,19 @@ module CypressOnRails
     # `before_request` is one of Configuration::HOOKS, so nil is a valid value.
     # Guard the call the way the server and state-reset hooks are guarded:
     # configuration must not validate cleanly and then fail on the next request.
-    # Gives the command its request. A custom executor written before commands received the
-    # request takes only the file and options, so it keeps getting just those.
+    def run_before_request(req)
+      hook = configuration.before_request
+      hook.call(req) if hook.respond_to?(:call)
+    end
+
+    # Gives the command its request when the executor says it accepts one. A custom
+    # executor written for the older perform(file, options) keeps receiving just those.
     def perform_command(command, req)
-      if executor_takes_request?
+      if @command_executor.respond_to?(:accepts_request?) && @command_executor.accepts_request?
         @command_executor.perform(command.file_path, command.options, req)
       else
         @command_executor.perform(command.file_path, command.options)
       end
-    end
-
-    def executor_takes_request?
-      return @executor_takes_request unless @executor_takes_request.nil?
-
-      parameters = @command_executor.method(:perform).parameters
-      @executor_takes_request = parameters.any? { |type, _name| type == :rest } ||
-                                parameters.count { |type, _name| %i[req opt].include?(type) } >= 3
-    end
-
-    def run_before_request(req)
-      hook = configuration.before_request
-      hook.call(req) if hook.respond_to?(:call)
     end
   end
 end
