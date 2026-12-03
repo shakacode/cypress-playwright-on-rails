@@ -546,17 +546,8 @@ describe('My First Test', () => {
 A command file can read two local variables: `command_options`, the options the test sent, and
 `request`, the `Rack::Request` that sent them.
 
-### Example of signing in a user
-
-For apps that use Devise, `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) sign a user in
-through the generated `app_commands/log_in.rb` and then open `redirect_to`:
-
-```js
-cy.forceLogin({ email: 'someuser@mail.com', redirect_to: '/profile' })
-cy.forceLogin({ email: 'someuser@mail.com', scope: 'spree_user' }) // a Devise scope other than :user
-```
-
-See [Signing in a user](docs/authentication.md) for all options and for adding it to an existing install.
+For apps that use Devise, `cy.forceLogin({ email: 'someuser@mail.com' })` (Cypress) and `forceLogin`
+(Playwright) sign a user in; see [Signing in a user](docs/authentication.md).
 
 ### Example of using scenario with Playwright
 

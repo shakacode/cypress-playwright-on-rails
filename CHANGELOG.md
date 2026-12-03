@@ -8,7 +8,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Sign in a user from a test**: New `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) helpers sign a Devise user in by `email` or `id`, then open `redirect_to` (default `/`). They accept a Devise `scope`, such as Solidus's `spree_user`, and a `model`. They call a new generated `app_commands/log_in.rb` that signs in through Warden and fails with a readable message when the user is missing, inactive, or the scope is unknown. App command files can now read the `request` that sent them. Existing installs can copy the command and helpers; see `docs/authentication.md`, which also covers apps that wrote their own `forceLogin` from the earlier docs: the generated helper replaces it and needs an `email` or `id`.
+- **Sign in a user from a test**: New `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) helpers sign a Devise user in by `email` or `id`, optionally in a given `scope` or `model`, through a generated `app_commands/log_in.rb`. See `docs/authentication.md`, including how existing installs add them.
+- App command files can now read the `request` that sent them. A custom command executor passed to the middleware now receives the request as a third argument to `perform`.
 
 ## [1.21.0] - 2026-12-01
 

@@ -2,7 +2,7 @@ require 'cypress_on_rails/middleware'
 
 RSpec.describe CypressOnRails::Middleware do
   let(:app) { ->(env) { [200, {}, ["app did #{env['PATH_INFO']}"]] } }
-  let(:command_executor) { class_double(CypressOnRails::CommandExecutor, accepts_request?: true) }
+  let(:command_executor) { class_double(CypressOnRails::CommandExecutor) }
   let(:file) { class_double(File) }
   subject { described_class.new(app, command_executor, file) }
 
@@ -111,47 +111,6 @@ RSpec.describe CypressOnRails::Middleware do
 
       expect(response.first).to eq(201)
       expect(env['rack.session']).to eq('user_id' => 1)
-    end
-
-    it 'passes the request to the built-in executor' do
-      expect(CypressOnRails::CommandExecutor.accepts_request?).to be(true)
-    end
-
-    it 'keeps calling a CommandExecutor subclass that overrides perform with the file and options' do
-      legacy_subclass = Class.new(CypressOnRails::CommandExecutor) do
-        def self.calls = (@calls ||= [])
-
-        def self.perform(file, options = nil)
-          calls << [file, options]
-          { id: 1 }
-        end
-      end
-      env['rack.input'] = rack_input(name: 'seed')
-      allow(file).to receive(:exist?).with('spec/e2e/app_commands/seed.rb').and_return(true)
-
-      response = described_class.new(app, legacy_subclass, file).call(env)
-
-      expect(response.first).to eq(201)
-      expect(legacy_subclass.calls).to eq([['spec/e2e/app_commands/seed.rb', nil]])
-    end
-
-    it 'keeps calling a custom executor that does not accept the request with the file and options' do
-      legacy_executor = Class.new do
-        def self.calls = (@calls ||= [])
-
-        # Forwards any arguments, as a decorator might, to a perform(file, options).
-        def self.perform(*args)
-          calls << args
-          { id: 1 }
-        end
-      end
-      env['rack.input'] = rack_input(name: 'seed')
-      allow(file).to receive(:exist?).with('spec/e2e/app_commands/seed.rb').and_return(true)
-
-      response = described_class.new(app, legacy_executor, file).call(env)
-
-      expect(response.first).to eq(201)
-      expect(legacy_executor.calls).to eq([['spec/e2e/app_commands/seed.rb', nil]])
     end
 
     it 'running multiple commands but one missing' do

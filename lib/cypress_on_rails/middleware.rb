@@ -67,7 +67,7 @@ module CypressOnRails
 
       if missing_command.nil?
         begin
-          results = commands.map { |command| perform_command(command, req) }
+          results = commands.map { |command| @command_executor.perform(command.file_path, command.options, req) }
 
           begin
             output = results.to_json
@@ -93,16 +93,6 @@ module CypressOnRails
     def run_before_request(req)
       hook = configuration.before_request
       hook.call(req) if hook.respond_to?(:call)
-    end
-
-    # Gives the command its request when the executor says it accepts one. A custom
-    # executor written for the older perform(file, options) keeps receiving just those.
-    def perform_command(command, req)
-      if @command_executor.respond_to?(:accepts_request?) && @command_executor.accepts_request?
-        @command_executor.perform(command.file_path, command.options, req)
-      else
-        @command_executor.perform(command.file_path, command.options)
-      end
     end
   end
 end

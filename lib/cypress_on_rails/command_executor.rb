@@ -7,13 +7,6 @@ module CypressOnRails
     # test sent, and `request`, the Rack::Request that sent them (nil when a command is
     # run outside the middleware). Through `request` a command can change the session of
     # the browser that sent it, which is how app_commands/log_in.rb signs a user in.
-    # The middleware passes the request only to executors whose accepts_request? is true.
-    # A subclass that overrides perform keeps the older perform(file, options) call
-    # unless it overrides this too.
-    def self.accepts_request?
-      method(:perform).owner == CommandExecutor.singleton_class
-    end
-
     def self.perform(file, command_options = nil, request = nil)
       load_e2e_helper
       file_data = File.read(file)

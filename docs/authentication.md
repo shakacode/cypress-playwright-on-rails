@@ -11,8 +11,8 @@ cy.forceLogin({ email: 'someuser@mail.com' })
 cy.forceLogin({ email: 'someuser@mail.com', redirect_to: '/profile' })
 cy.forceLogin({ id: 1 })
 
-// A Devise scope other than :user, such as Solidus's :spree_user
-cy.forceLogin({ email: 'someuser@mail.com', scope: 'spree_user' })
+// A Devise scope other than the default one
+cy.forceLogin({ email: 'someuser@mail.com', scope: 'admin' })
 
 // A model other than User
 cy.forceLogin({ email: 'someuser@mail.com', model: 'Account' })
@@ -24,25 +24,24 @@ cy.forceLogin({ email: 'someuser@mail.com', model: 'Account' })
 import { forceLogin } from '../support/on-rails'
 
 await forceLogin(page, { email: 'someuser@mail.com', redirect_to: '/profile' })
-await forceLogin(page, { email: 'someuser@mail.com', scope: 'spree_user' })
+await forceLogin(page, { email: 'someuser@mail.com', scope: 'admin' })
 ```
 
 ## Options
 
 | Option        | Meaning |
 |---------------|---------|
-| `email`, `id` | Which user to sign in. Send one of them. |
-| `scope`       | The Devise scope, as in `devise_for :spree_users` → `spree_user`. Defaults to the scope Devise maps to the user's model. Use it when one model is mapped to more than one scope. |
-| `model`       | The model class name. Defaults to the scope's model, otherwise `User`. |
+| `email`, `id` | Which user to sign in. Send one of them. `email` is matched as Devise's sign-in form matches it. |
+| `scope`       | The Devise scope, as in `devise_for :admins` → `admin`. Defaults to Devise's default scope, the first `devise_for` in your routes. |
+| `model`       | A model class name, instead of `scope`. Signs in to that model's scope. |
 | `redirect_to` | The page to open after signing in. Defaults to `/`. |
 
 The helper yields (Cypress) or returns (Playwright) `{ id, scope }`.
 
-The test fails with a readable message when the user does not exist, the scope is unknown or belongs to
-another model, Devise would refuse the user (for example an unconfirmed or locked account), a Warden hook
-refuses or undoes the sign-in (for example a two-factor check), the sign-in is not stored in the session,
-or Devise is not loaded. When a hook refuses the sign-in, the command signs the user out again, so the
-browser stays signed out.
+The command signs the scope out before signing the user in. The test fails with a readable message when
+the user does not exist, the scope is unknown, Devise or another Warden hook refuses the sign-in (for
+example an unconfirmed or locked account, or a two-factor check), the user is not kept in the session,
+or Devise is not loaded. A failed sign-in leaves the browser signed out of that scope.
 
 ## How it works
 
@@ -70,7 +69,8 @@ The install generator only adds these files to new installs. To add them to an e
    your `app_commands` folder.
 3. For Cypress, copy the `forceLogin` command from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js)
-   into yours.
+   into yours. If you use the middleware token and your file is from before 1.21.0, also copy the
+   token-aware `appCommands` and its header helpers from the same file.
 4. For Playwright, copy the `forceLogin` function from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
    into yours and add it to the file's `export { ... }` list. It reads two constants defined at the
