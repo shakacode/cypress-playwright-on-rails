@@ -113,6 +113,24 @@ RSpec.describe CypressOnRails::Middleware do
       expect(env['rack.session']).to eq('user_id' => 1)
     end
 
+    it 'keeps calling a custom executor that takes only the file and options' do
+      legacy_executor = Class.new do
+        def self.calls = (@calls ||= [])
+
+        def self.perform(file, options)
+          calls << [file, options]
+          { id: 1 }
+        end
+      end
+      env['rack.input'] = rack_input(name: 'seed')
+      allow(file).to receive(:exist?).with('spec/e2e/app_commands/seed.rb').and_return(true)
+
+      response = described_class.new(app, legacy_executor, file).call(env)
+
+      expect(response.first).to eq(201)
+      expect(legacy_executor.calls).to eq([['spec/e2e/app_commands/seed.rb', nil]])
+    end
+
     it 'running multiple commands but one missing' do
       env['rack.input'] = rack_input([{name: 'load_user'}, {name: 'load_sample'}])
       allow(file).to receive(:exist?).with('spec/e2e/app_commands/load_user.rb').and_return(true)

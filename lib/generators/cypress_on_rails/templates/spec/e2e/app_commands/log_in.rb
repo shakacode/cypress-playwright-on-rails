@@ -42,6 +42,8 @@ model = if !model_name.empty?
           'User'.constantize
         end
 
+# Look up id through the model's primary key, which need not be a column named id.
+finder = finder.merge(model.primary_key => finder.delete('id')) if finder.key?('id') && model.respond_to?(:primary_key)
 user = model.find_by(finder)
 raise ArgumentError, "log_in: no #{model.name} with #{finder.inspect}" unless user
 
@@ -59,7 +61,8 @@ if user.respond_to?(:active_for_authentication?) && !user.active_for_authenticat
 end
 
 # An after_set_user hook can refuse the sign-in by throwing :warden, which would
-# otherwise turn this request into a sign-in redirect. Catch it and fail with its details.
+# otherwise turn this request into a sign-in redirect. Warden has already stored the
+# user in the session by then, so sign them out again and fail with the details.
 signed_in = false
 refusal = catch(:warden) do
   warden.set_user(user, scope: scope, event: :authentication)
@@ -67,6 +70,7 @@ refusal = catch(:warden) do
   nil
 end
 unless signed_in
+  warden.logout(scope)
   raise "log_in: a Warden after_set_user hook refused to sign in #{model.name} with " \
         "#{finder.inspect} (#{refusal.inspect})"
 end
@@ -75,6 +79,14 @@ end
 unless warden.user(scope: scope, run_callbacks: false)
   raise "log_in: #{model.name} with #{finder.inspect} was signed out again by a Warden " \
         'after_set_user hook, such as a two-factor check'
+end
+
+# Warden keeps the user for this request only when there is no session, or when the scope sets
+# store: false. The browser would then stay signed out, so say why instead of reporting success.
+unless warden.session_serializer.stored?(scope)
+  raise "log_in: signed in #{model.name} with #{finder.inspect} for this request only. Warden did not " \
+        'store the sign-in in the session: the app needs session middleware before the cypress-on-rails ' \
+        "middleware, and the #{scope.inspect} scope must not set store: false"
 end
 
 { 'id' => user.id, 'scope' => scope.to_s }

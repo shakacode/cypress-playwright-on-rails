@@ -40,7 +40,9 @@ The helper yields (Cypress) or returns (Playwright) `{ id, scope }`.
 
 The test fails with a readable message when the user does not exist, the scope is unknown or belongs to
 another model, Devise would refuse the user (for example an unconfirmed or locked account), a Warden hook
-refuses or undoes the sign-in (for example a two-factor check), or Devise is not loaded.
+refuses or undoes the sign-in (for example a two-factor check), the sign-in is not stored in the session,
+or Devise is not loaded. When a hook refuses the sign-in, the command signs the user out again, so the
+browser stays signed out.
 
 ## How it works
 
@@ -50,19 +52,24 @@ creates. Like every app command, it runs inside the cypress-on-rails middleware 
 set on the response to that command. Then the helper opens `redirect_to` in the signed-in browser.
 
 The command needs Rails' session middleware and Warden's middleware (added by Devise) to run before the
-cypress-on-rails middleware, which is the default order in a Rails app. Without session middleware the
-command cannot set a cookie, so the browser stays signed out.
+cypress-on-rails middleware, which is the default order in a Rails app. Without session middleware, or
+for a Warden scope set to `store: false`, the command cannot keep the user signed in, so it fails.
+
+The Playwright helper posts to the same Rails server as `appCommands` (`use.baseURL` in
+`playwright.config.js`). If you set `api_prefix`, prefix `commandPath` in `support/on-rails.js`.
 
 ## Apps installed before `forceLogin`
 
 The install generator only adds these files to new installs. To add them to an existing install:
 
-1. Copy [`log_in.rb`](../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/log_in.rb) into
+1. Upgrade the `cypress-on-rails` gem to the release that adds `forceLogin`. Earlier releases do not
+   pass the `request` to app commands, so the copied command cannot sign anyone in.
+2. Copy [`log_in.rb`](../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/log_in.rb) into
    your `app_commands` folder.
-2. For Cypress, copy the `forceLogin` command from the generated
+3. For Cypress, copy the `forceLogin` command from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js)
    into yours.
-3. For Playwright, copy the `forceLogin` function from the generated
+4. For Playwright, copy the `forceLogin` function from the generated
    [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
    into yours and add it to the file's `export { ... }` list. It reads the `cypressOnRailsToken`
    constant at the top of that file; installs generated before 1.21.0 lack it, so copy it too. If that

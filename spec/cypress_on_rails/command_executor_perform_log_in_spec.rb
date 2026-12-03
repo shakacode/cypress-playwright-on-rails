@@ -62,6 +62,19 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     expect(warden.signed_in.first.email).to eq('user@example.com')
   end
 
+  it "finds the user by id through the model's primary key" do
+    stub_const('Account', Class.new(LogInCommandFakes::Model) do
+      def self.name = 'Account'
+      def self.primary_key = 'uuid'
+      def self.columns = %w[uuid email]
+      def uuid = id
+    end)
+    Account.records.replace([Account.new(id: 'a-1', email: 'account@example.com')])
+    Devise.mappings[:account] = mapping(Account)
+
+    expect(run({ 'id' => 'a-1', 'scope' => 'account' })).to eq('id' => 'a-1', 'scope' => 'account')
+  end
+
   it "uses the scope's model when only a scope is given" do
     expect(run({ 'email' => 'shopper@example.com', 'scope' => 'spree_user' })).to eq('id' => 7, 'scope' => 'spree_user')
     expect(warden.signed_in.last).to eq(scope: :spree_user, event: :authentication)
@@ -101,6 +114,9 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     warden.throw_after_set_user = { scope: :user, message: :timeout }
     expect { run({ 'email' => 'user@example.com' }) }
       .to raise_error(RuntimeError, /hook refused to sign in User .*\(\{.*timeout.*\}\)/)
+    # Warden stores the user before the hooks run, so the refusal must sign them out again.
+    expect(warden.signed_in).to be_nil
+    expect(warden.logged_out).to eq([:user])
   end
 
   it 'fails when the scope signs in a different model than the one given' do
@@ -114,6 +130,12 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     warden.sign_out_after_set_user = true
     expect { run({ 'email' => 'user@example.com' }) }
       .to raise_error(RuntimeError, /was signed out again by a Warden after_set_user hook/)
+  end
+
+  it 'fails when Warden does not store the sign-in in the session' do
+    warden.skip_session = true
+    expect { run({ 'email' => 'user@example.com' }) }
+      .to raise_error(RuntimeError, /for this request only. Warden did not store the sign-in in the session/)
   end
 
   it 'fails when the request has no Warden' do
