@@ -49,6 +49,17 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     expect(run({ 'email' => ' User@Example.com ' })).to eq('id' => 1, 'scope' => 'user')
   end
 
+  it 'finds the user by email on a model without :database_authenticatable' do
+    stub_const('Member', Class.new(LogInCommandFakes::Model) do
+      def self.name = 'Member'
+      singleton_class.send(:undef_method, :find_for_database_authentication)
+    end)
+    Member.records.replace([Member.new(id: 5, email: 'member@example.com')])
+    mappings[:member] = mapping(Member)
+
+    expect(run({ 'email' => 'Member@Example.com', 'scope' => 'member' })).to eq('id' => 5, 'scope' => 'member')
+  end
+
   it "finds the user by id through the model's primary key" do
     stub_const('Account', Class.new(LogInCommandFakes::Model) do
       def self.name = 'Account'
@@ -104,6 +115,14 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
       .to raise_error(ArgumentError, 'log_in: pass scope or model, not both')
   end
 
+  it 'fails, leaving the session as it was, when given both an email and an id' do
+    earlier = User.new(id: 3, email: 'earlier@example.com')
+    warden.session[:user] = earlier
+    expect { run({ 'email' => 'user@example.com', 'id' => 1 }) }
+      .to raise_error(ArgumentError, 'log_in: pass email or id, not both')
+    expect(warden.session).to eq(user: earlier)
+  end
+
   it 'fails without an email or id' do
     expect { run({ 'email' => '' }) }.to raise_error(ArgumentError, 'log_in needs an email or id option')
     expect { run(nil) }.to raise_error(ArgumentError, 'log_in needs an email or id option')
@@ -138,6 +157,13 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
     mappings.clear
     expect { run({ 'email' => 'user@example.com' }) }
       .to raise_error(RuntimeError, 'log_in: Devise has no scopes. Add devise_for to your routes.')
+  end
+
+  it 'removes a refused user without running logout hooks, which could fail too' do
+    warden.throw_after_set_user = { scope: :user, message: :unconfirmed }
+    warden.raise_before_logout_after_set_user = RuntimeError.new('audit log is down')
+    expect { run({ 'email' => 'user@example.com' }) }.to raise_error(RuntimeError, /Warden refused to sign in User/)
+    expect(warden.session).to eq({})
   end
 
   it 'fails when a Warden hook signs the user out again' do

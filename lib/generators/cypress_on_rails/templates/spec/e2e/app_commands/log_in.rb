@@ -25,6 +25,7 @@ rails_app.reload_routes_unless_loaded if rails_app.respond_to?(:reload_routes_un
 
 login_options = (command_options || {}).to_h.transform_keys(&:to_s).reject { |_key, value| value.to_s.empty? }
 raise ArgumentError, 'log_in: pass scope or model, not both' if login_options.key?('scope') && login_options.key?('model')
+raise ArgumentError, 'log_in: pass email or id, not both' if login_options.key?('email') && login_options.key?('id')
 
 scope = login_options['scope']&.to_sym
 if scope && !Devise.mappings.key?(scope)
@@ -40,8 +41,10 @@ finder = login_options.slice('email', 'id')
 user = if finder.key?('id')
          model.find_by(model.primary_key => finder['id'])
        elsif finder.key?('email')
-         # The finder Devise's sign-in form uses, with its case and whitespace handling.
-         model.find_for_database_authentication(email: finder['email'])
+         # The finder Devise's sign-in form uses, with its case and whitespace handling. Models without
+         # :database_authenticatable (OmniAuth or passwordless sign-in) have only the general one.
+         finder_method = model.respond_to?(:find_for_database_authentication) ? :find_for_database_authentication : :find_for_authentication
+         model.public_send(finder_method, email: finder['email'])
        else
          raise ArgumentError, 'log_in needs an email or id option'
        end

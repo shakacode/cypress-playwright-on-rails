@@ -32,7 +32,7 @@ await forceLogin(page, { email: 'someuser@mail.com', scope: 'admin' })
 | Option        | Meaning |
 |---------------|---------|
 | `email`, `id` | Which user to sign in. Send one of them. `email` is looked up with the finder Devise's sign-in form uses. |
-| `scope`       | The Devise scope, as in `devise_for :admins` → `admin`. Defaults to Devise's default scope, the first `devise_for` in your routes. |
+| `scope`       | The Devise scope, as in `devise_for :admins` → `admin`. Defaults to Devise's default scope: `config.default_scope` if you set it, otherwise the first `devise_for` in your routes. |
 | `model`       | A model class name, instead of `scope`. Signs in to that model's scope. |
 | `redirect_to` | The page to open after signing in. Defaults to `/`. |
 

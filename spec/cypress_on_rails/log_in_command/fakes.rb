@@ -21,8 +21,13 @@ module LogInCommandFakes
     end
 
     # Like Devise with its default case_insensitive_keys and strip_whitespace_keys.
-    def self.find_for_database_authentication(conditions)
+    def self.find_for_authentication(conditions)
       find_by(conditions.transform_values { |value| value.to_s.strip.downcase })
+    end
+
+    # Added by Devise's :database_authenticatable.
+    def self.find_for_database_authentication(conditions)
+      find_for_authentication(conditions)
     end
 
     def initialize(id:, email:)
@@ -43,11 +48,15 @@ module LogInCommandFakes
     # Stands in for a request with no session, or a scope with store: false.
     attr_accessor :skip_session
 
+    # Stands in for a before_logout hook that raises this error once a user has been set.
+    attr_accessor :raise_before_logout_after_set_user
+
     def initialize
       @session = {}
     end
 
     def set_user(user, options)
+      @user_set = true
       session[options[:scope]] = user unless skip_session
       throw(:warden, throw_after_set_user) if throw_after_set_user
       raise raise_after_set_user if raise_after_set_user
@@ -56,6 +65,8 @@ module LogInCommandFakes
     end
 
     def logout(scope)
+      raise raise_before_logout_after_set_user if raise_before_logout_after_set_user && @user_set
+
       session.delete(scope)
       session.delete("#{scope}.data")
     end
