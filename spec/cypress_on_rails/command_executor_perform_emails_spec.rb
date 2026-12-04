@@ -10,7 +10,7 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
 
   # The parts of a Mail::Message the command reads.
   fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :html_part, :text_part,
-                         :attachment, keyword_init: true) do
+                         :attachment, :content_disposition, keyword_init: true) do
     def multipart? = !(html_part || text_part).nil?
     def attachment? = attachment == true
   end
@@ -69,13 +69,12 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     expect(run.first['text'].encoding).to eq(Encoding::UTF_8)
   end
 
-  it 'clears only the mail it returns, keeping mail another call read or the app sent meanwhile' do
-    read = mail(subject: 'Read')
-    newer = mail(subject: 'Newer')
-    deliveries << read
+  it 'keeps mail sent after a clearing call took the list' do
+    deliveries << mail(subject: 'Read')
     list = deliveries
-    # Right after this call copies the list, another clear removes the mail and the app sends more.
-    deliveries.define_singleton_method(:dup) { super().tap { list.shift && (list << newer) } }
+    newer = mail(subject: 'Newer')
+    # The app sends more mail once the call has taken the list.
+    deliveries.define_singleton_method(:shift) { |*args| super(*args).tap { list << newer } }
 
     expect(run({ 'clear' => true }).map { |email| email['subject'] }).to eq(['Read'])
     expect(deliveries).to eq([newer])

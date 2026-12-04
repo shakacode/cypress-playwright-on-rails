@@ -40,7 +40,7 @@ it('sends a confirmation email', () => {
     const email = emails[emails.length - 1]
     expect(email.to).to.deep.equal(['someone@example.com'])
     expect(email.subject).to.equal('Confirm your account')
-    const { pathname, search, hash } = new URL(Cypress.$(email.html).find('a').attr('href'))
+    const { pathname, search, hash } = new URL(Cypress.$('<div>').html(email.html).find('a').attr('href'))
     cy.visit(pathname + search + hash) // keeps a ?token=... in the link
   })
 })
@@ -71,8 +71,9 @@ arrays, empty when the email has none, and `html` or `text` is `null` when the e
 plain-text part, such as a single-part attachment. `{ clear: true }` returns
 the list and empties it, so the next call returns only newer mail.
 
-Reading mail logs the reply, bodies included, at the debug level, as every app command's reply
-is. Keep the test server's log level above debug if that matters.
+Like every app command's reply, the mail, bodies included, can end up in the test server's debug
+log and in a Playwright trace (the generated config records one on a retried test). Treat both as
+holding test data.
 
 The list is shared by every test that talks to the server. When tests run in parallel, such as
 Playwright's default workers or several browser projects, one test's `clear` removes another's
@@ -91,5 +92,7 @@ upgrade the gem, then copy:
    [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js),
    or the `appEmails` function from the Playwright
    [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
-   along with its entry in the `export { ... }` list. For Playwright, also copy that file's
-   `appCommands`: an older one reports a failed command without the reason Rails gives.
+   along with its entry in the `export { ... }` list. For Playwright, also update your
+   `appCommands` so a failed command reports the reason Rails gives: replace its
+   `expect(response.ok()).toBeTruthy()` with the `if (!response.ok()) { ... }` block from the
+   generated file. Keep your own request URL, such as an `api_prefix` path.

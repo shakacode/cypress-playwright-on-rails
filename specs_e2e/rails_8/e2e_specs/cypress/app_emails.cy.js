@@ -29,4 +29,19 @@ describe('cy.appEmails', () => {
     cy.appEmails({ clear: true }).should('have.length', 1)
     cy.appEmails().should('be.empty')
   })
+
+  it('returns no body for an attachment, even one without a filename', () => {
+    cy.appEval(`
+      ActionMailer::Base.deliveries << Mail.new(to: 'a@example.com', subject: 'Page', content_type: 'text/html', body: '<p>Hi</p>')
+      ActionMailer::Base.deliveries << Mail.new(to: 'a@example.com', subject: 'Report', content_disposition: 'attachment', body: 'col1,col2')
+      nil
+    `)
+    cy.appEmails({ clear: true }).then((emails) => {
+      expect(emails.map((email) => [email.subject, email.html, email.text])).to.deep.equal([
+        ['Page', '<p>Hi</p>', null],
+        ['Report', null, null],
+      ])
+    })
+    cy.appEmails().should('be.empty')
+  })
 })
