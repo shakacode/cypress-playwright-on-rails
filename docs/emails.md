@@ -34,6 +34,7 @@ beforeEach(() => {
 
 it('sends a confirmation email', () => {
   cy.get('[data-cy=signUp]').click()
+  cy.contains('Check your email') // wait until the request that sends the mail has finished
 
   cy.appEmails().then((emails) => {
     const email = emails[emails.length - 1]
@@ -56,6 +57,7 @@ test.beforeEach(async () => {
 
 test('sends a confirmation email', async ({ page }) => {
   await page.click('[data-cy=signUp]')
+  await expect(page.getByText('Check your email')).toBeVisible() // the mail has been sent
 
   const emails = await appEmails()
   expect(emails.at(-1).subject).toBe('Confirm your account')
@@ -72,9 +74,9 @@ the list and empties it, so the next call returns only newer mail.
 Reading mail logs the reply, bodies included, at the debug level, as every app command's reply
 is. Keep the test server's log level above debug if that matters.
 
-When the tests run in parallel against one server, every test sees every test's mail, and one
-test's `clear` empties the list for all of them. Find the email by its recipient instead of
-relying on the list's length.
+The list is shared by every test that talks to the server. When tests run in parallel, such as
+Playwright's default workers or several browser projects, one test's `clear` removes another's
+mail. Run the tests that read mail with one worker (`npx playwright test --workers=1`).
 
 If the delivery method is not `:test`, the command fails with a message that says so.
 
@@ -89,4 +91,5 @@ upgrade the gem, then copy:
    [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js),
    or the `appEmails` function from the Playwright
    [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
-   along with its entry in the `export { ... }` list.
+   along with its entry in the `export { ... }` list. For Playwright, also copy that file's
+   `appCommands`: an older one reports a failed command without the reason Rails gives.

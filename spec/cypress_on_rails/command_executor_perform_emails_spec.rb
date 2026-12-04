@@ -10,14 +10,16 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
 
   # The parts of a Mail::Message the command reads.
   fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :html_part, :text_part,
-                         keyword_init: true) do
+                         :attachment, keyword_init: true) do
     def multipart? = !(html_part || text_part).nil?
+    def attachment? = attachment == true
   end
   fake_part = Struct.new(:decoded)
 
-  define_method(:mail) do |mime_type: 'text/plain', body: 'Hello', html_part: nil, text_part: nil, **headers|
+  define_method(:mail) do |mime_type: 'text/plain', body: 'Hello', html_part: nil, text_part: nil, attachment: false,
+                           **headers|
     defaults = { to: ['user@example.com'], cc: nil, bcc: nil, from: ['app@example.com'], subject: 'Welcome' }
-    fake_mail.new(**defaults, **headers, mime_type: mime_type, decoded: body,
+    fake_mail.new(**defaults, **headers, mime_type: mime_type, decoded: body, attachment: attachment,
                                          html_part: html_part && fake_part.new(html_part), text_part: text_part && fake_part.new(text_part))
   end
 
@@ -56,18 +58,24 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     expect(run.first.values_at('html', 'text')).to eq([nil, nil])
   end
 
+  it 'returns neither html nor text for a single-part text attachment' do
+    deliveries << mail(mime_type: 'text/plain', body: 'report,rows', attachment: true)
+    expect(run.first.values_at('html', 'text')).to eq([nil, nil])
+  end
+
   it 'returns valid UTF-8 for a text part with invalid bytes' do
     deliveries << mail(body: "caf\xE9".b)
     expect(run.first['text']).to eq("caf\uFFFD")
     expect(run.first['text'].encoding).to eq(Encoding::UTF_8)
   end
 
-  it 'keeps mail sent while the list is being read when clearing' do
+  it 'clears only the mail it returns, keeping mail another call read or the app sent meanwhile' do
+    read = mail(subject: 'Read')
     newer = mail(subject: 'Newer')
-    deliveries << mail(subject: 'Read')
+    deliveries << read
     list = deliveries
-    # Another request delivers mail right after the command copies the list.
-    deliveries.define_singleton_method(:dup) { super().tap { list << newer } }
+    # Right after this call copies the list, another clear removes the mail and the app sends more.
+    deliveries.define_singleton_method(:dup) { super().tap { list.shift && (list << newer) } }
 
     expect(run({ 'clear' => true }).map { |email| email['subject'] }).to eq(['Read'])
     expect(deliveries).to eq([newer])

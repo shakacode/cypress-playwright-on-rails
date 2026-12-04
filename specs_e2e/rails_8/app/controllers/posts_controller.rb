@@ -24,7 +24,8 @@ class PostsController < ApplicationController
     @post = Post.new(post_params)
 
     if @post.save
-      PostMailer.created(@post).deliver_now
+      # For the appEmails specs; production has no mail server configured.
+      PostMailer.created(@post).deliver_now unless Rails.env.production?
       redirect_to @post, notice: 'Post was successfully created.'
     else
       render :new
