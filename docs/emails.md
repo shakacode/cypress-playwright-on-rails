@@ -40,7 +40,9 @@ it('sends a confirmation email', () => {
     const email = emails[emails.length - 1]
     expect(email.to).to.deep.equal(['someone@example.com'])
     expect(email.subject).to.equal('Confirm your account')
-    const { pathname, search, hash } = new URL(Cypress.$('<div>').html(email.html).find('a').attr('href'))
+    // DOMParser builds an inert document, so images in the email are not fetched.
+    const link = new DOMParser().parseFromString(email.html, 'text/html').querySelector('a').href
+    const { pathname, search, hash } = new URL(link)
     cy.visit(pathname + search + hash) // keeps a ?token=... in the link
   })
 })

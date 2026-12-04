@@ -26,8 +26,8 @@ test.describe('appEmails', () => {
   })
 
   test('fails with the reason when mail is not kept in memory', async () => {
-    await appEval('ActionMailer::Base.delivery_method = :smtp; nil')
     try {
+      await appEval('ActionMailer::Base.delivery_method = :smtp; nil')
       await expect(appEmails()).rejects.toThrow('delivery_method is :smtp')
     } finally {
       await appEval('ActionMailer::Base.delivery_method = :test; nil')

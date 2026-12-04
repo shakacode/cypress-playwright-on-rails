@@ -9,20 +9,20 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
   let(:deliveries) { [] }
 
   # The parts of a Mail::Message the command reads. A message with parts is multipart.
-  fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :content_disposition, :all_parts,
+  fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :content_disposition, :parts,
                          keyword_init: true) do
-    def multipart? = !all_parts.nil?
+    def multipart? = !parts.nil?
     def attachment? = content_disposition.to_s.include?('filename=')
   end
 
-  define_method(:part) do |mime_type, body, content_disposition = nil|
-    fake_mail.new(mime_type: mime_type, decoded: body, content_disposition: content_disposition)
+  define_method(:part) do |mime_type, body, content_disposition = nil, parts: nil|
+    fake_mail.new(mime_type: mime_type, decoded: body, content_disposition: content_disposition, parts: parts)
   end
 
   define_method(:mail) do |parts: nil, mime_type: 'text/plain', body: 'Hello', content_disposition: nil, **headers|
     fake_mail.new(to: ['user@example.com'], from: ['app@example.com'], subject: 'Welcome', **headers,
                   mime_type: parts ? 'multipart/alternative' : mime_type, decoded: body,
-                  content_disposition: content_disposition, all_parts: parts)
+                  content_disposition: content_disposition, parts: parts)
   end
 
   def run(options = nil)
@@ -59,13 +59,21 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     deliveries << mail(mime_type: 'application/pdf', body: '%PDF')
     deliveries << mail(body: 'report,rows', content_disposition: 'attachment')
     deliveries << mail(parts: [part('text/html', '<p>Hi</p>'), part('text/plain', 'report,rows', 'attachment')])
+    deliveries << mail(parts: [part('text/plain', 'notes', 'inline; filename=notes.txt'), part('text/html', '<p>Hi</p>')])
 
-    expect(run.map { |email| email.values_at('html', 'text') }).to eq([[nil, nil], [nil, nil], ['<p>Hi</p>', nil]])
+    expect(run.map { |email| email.values_at('html', 'text') })
+      .to eq([[nil, nil], [nil, nil], ['<p>Hi</p>', nil], ['<p>Hi</p>', nil]])
   end
 
-  it 'returns valid UTF-8 for a subject or body with invalid bytes' do
-    deliveries << mail(subject: "Re\xFF".b, body: "caf\xE9".b)
-    expect(run.first.values_at('subject', 'text')).to eq(["Re�", "caf�"])
+  it 'skips the parts inside an attached multipart document' do
+    document = part('multipart/alternative', nil, 'attachment', parts: [part('text/html', '<p>Document</p>')])
+    deliveries << mail(parts: [part('text/plain', 'Body'), document])
+    expect(run.first.values_at('html', 'text')).to eq([nil, 'Body'])
+  end
+
+  it 'returns valid UTF-8 for an address, subject or body with invalid bytes' do
+    deliveries << mail(bcc: ["a\xFF@example.com".b], subject: "Re\xFF".b, body: "caf\xE9".b)
+    expect(run.first.values_at('bcc', 'subject', 'text')).to eq([["a\uFFFD@example.com"], "Re\uFFFD", "caf\uFFFD"])
   end
 
   it 'empties the list when asked to clear it, returning nothing' do

@@ -14,18 +14,23 @@ end
 # Valid UTF-8, so the reply always encodes as JSON.
 utf8 = ->(string) { string&.encode('UTF-8', invalid: :replace, undef: :replace)&.scrub }
 
+# The parts a reader sees: leaves outside any attachment, even one without a filename.
+body_parts = lambda do |part|
+  next [] if part.attachment? || part.content_disposition.to_s.start_with?('attachment')
+
+  part.multipart? ? part.parts.flat_map(&body_parts) : [part]
+end
+
 if command_options.is_a?(Hash) && command_options['clear'] == true
   ActionMailer::Base.deliveries.clear
   []
 else
-  ActionMailer::Base.deliveries.map do |mail|
-    # The parts a reader sees: not containers, and not attachments, even ones without a filename.
-    parts = (mail.multipart? ? mail.all_parts : [mail]).reject do |part|
-      part.multipart? || part.attachment? || part.content_disposition.to_s.start_with?('attachment')
-    end
+  ActionMailer::Base.deliveries.dup.map do |mail|
+    parts = body_parts.call(mail)
     html = parts.find { |part| part.mime_type == 'text/html' }
     text = parts.find { |part| [nil, 'text/plain'].include?(part.mime_type) }
-    { 'to' => Array(mail.to), 'cc' => Array(mail.cc), 'bcc' => Array(mail.bcc), 'from' => Array(mail.from),
-      'subject' => utf8.call(mail.subject), 'html' => utf8.call(html&.decoded), 'text' => utf8.call(text&.decoded) }
+    { 'to' => Array(mail.to).map(&utf8), 'cc' => Array(mail.cc).map(&utf8), 'bcc' => Array(mail.bcc).map(&utf8),
+      'from' => Array(mail.from).map(&utf8), 'subject' => utf8.call(mail.subject),
+      'html' => utf8.call(html&.decoded), 'text' => utf8.call(text&.decoded) }
   end
 end

@@ -18,7 +18,8 @@ describe('cy.appEmails', () => {
       expect(email.from).to.deep.equal(['posts@example.com'])
       expect(email.subject).to.equal('New post: Hello mail')
       expect(email.text).to.contain('A new post was created: Hello mail')
-      const { pathname, search } = new URL(Cypress.$(email.html).find('a').attr('href'))
+      const link = new DOMParser().parseFromString(email.html, 'text/html').querySelector('a').href
+      const { pathname, search } = new URL(link)
       cy.visit(pathname + search)
     })
     cy.contains('Hello mail')
@@ -39,6 +40,12 @@ describe('cy.appEmails', () => {
       mixed.html_part = Mail::Part.new(content_type: 'text/html', body: '<p>Hello</p>')
       mixed.add_part(Mail::Part.new(content_type: 'text/plain', content_disposition: 'attachment', body: 'col1,col2'))
       ActionMailer::Base.deliveries << mixed
+      nested = Mail.new(to: 'a@example.com', subject: 'Nested')
+      nested.text_part = Mail::Part.new(body: 'Body')
+      document = Mail::Part.new(content_disposition: 'attachment')
+      document.html_part = Mail::Part.new(content_type: 'text/html', body: '<p>Document</p>')
+      nested.add_part(document)
+      ActionMailer::Base.deliveries << nested
       nil
     `)
     cy.appEmails().then((emails) => {
@@ -46,6 +53,7 @@ describe('cy.appEmails', () => {
         ['Page', '<p>Hi</p>', null],
         ['Report', null, null],
         ['Mixed', '<p>Hello</p>', null],
+        ['Nested', null, 'Body'],
       ])
     })
   })
