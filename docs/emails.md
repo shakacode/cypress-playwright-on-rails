@@ -1,0 +1,88 @@
+# Checking sent emails
+
+Tests often need to check an email the app sent, such as a confirmation or password reset, and
+open the link in it. The generated helpers read that mail straight from Rails, so the test needs no
+mail server: `cy.appEmails` for Cypress and `appEmails` for Playwright.
+
+## Set up Rails
+
+The helpers read `ActionMailer::Base.deliveries`, which only fills when mail is delivered with
+the `:test` method in the server the tests talk to:
+
+```ruby
+# config/environments/test.rb, or wherever the test server's environment is configured
+config.action_mailer.delivery_method = :test
+config.action_mailer.default_url_options = { host: 'localhost', port: 5017 }
+```
+
+The mail must also be sent from that server's own process. `deliver_now` is. For `deliver_later`,
+either run jobs inline (`config.active_job.queue_adapter = :inline`) or work off the queue from the
+test before reading mail, for example with Delayed Job:
+
+```js
+cy.appEval('Delayed::Worker.new.work_off')
+```
+
+The list lives in one server process, so Puma must run in single mode, without `workers`.
+
+## Cypress
+
+```js
+beforeEach(() => {
+  cy.appEmails({ clear: true }) // start each test with an empty list
+})
+
+it('sends a confirmation email', () => {
+  cy.get('[data-cy=signUp]').click()
+
+  cy.appEmails().then((emails) => {
+    const email = emails[emails.length - 1]
+    expect(email.to).to.deep.equal(['someone@example.com'])
+    expect(email.subject).to.equal('Confirm your account')
+    const link = Cypress.$(email.html).find('a').attr('href')
+    cy.visit(new URL(link).pathname)
+  })
+})
+```
+
+## Playwright
+
+```js
+import { appEmails } from '../support/on-rails'
+
+test.beforeEach(async () => {
+  await appEmails({ clear: true })
+})
+
+test('sends a confirmation email', async ({ page }) => {
+  await page.click('[data-cy=signUp]')
+
+  const emails = await appEmails()
+  expect(emails.at(-1).subject).toBe('Confirm your account')
+})
+```
+
+## What the helpers return
+
+Each email is `{ to, cc, bcc, from, subject, html, text }`, oldest first. The address fields are
+arrays, and `html` or `text` is `null` when the email has no such part. `{ clear: true }` returns
+the list and empties it, so the next call returns only newer mail.
+
+When the tests run in parallel against one server, every test sees every test's mail, and one
+test's `clear` empties the list for all of them. Find the email by its recipient instead of
+relying on the list's length.
+
+If the delivery method is not `:test`, the command fails with a message that says so.
+
+## Apps installed before `appEmails`
+
+The install generator only adds these files to new installs. To add them to an existing one,
+upgrade the gem, then copy:
+
+1. [`emails.rb`](../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
+   your `app_commands` folder.
+2. The `appEmails` command from the generated Cypress
+   [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js),
+   or the `appEmails` function from the Playwright
+   [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
+   along with its entry in the `export { ... }` list.
