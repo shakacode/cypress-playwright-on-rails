@@ -68,8 +68,7 @@ test('sends a confirmation email', async ({ page }) => {
 
 Each email is `{ to, cc, bcc, from, subject, html, text }`, oldest first. The address fields are
 arrays, empty when the email has none, and `html` or `text` is `null` when the email has no HTML or
-plain-text part, such as a single-part attachment. `{ clear: true }` returns
-the list and empties it, so the next call returns only newer mail.
+plain-text part, such as an attachment. `{ clear: true }` empties the list instead and returns `[]`.
 
 Like every app command's reply, the mail, bodies included, can end up in the test server's debug
 log and in a Playwright trace (the generated config records one on a retried test). Treat both as

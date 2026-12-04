@@ -8,19 +8,21 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
   end
   let(:deliveries) { [] }
 
-  # The parts of a Mail::Message the command reads.
-  fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :html_part, :text_part,
-                         :attachment, :content_disposition, keyword_init: true) do
-    def multipart? = !(html_part || text_part).nil?
-    def attachment? = attachment == true
+  # The parts of a Mail::Message the command reads. A message with parts is multipart.
+  fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :content_disposition, :all_parts,
+                         keyword_init: true) do
+    def multipart? = !all_parts.nil?
+    def attachment? = content_disposition.to_s.include?('filename=')
   end
-  fake_part = Struct.new(:decoded)
 
-  define_method(:mail) do |mime_type: 'text/plain', body: 'Hello', html_part: nil, text_part: nil, attachment: false,
-                           **headers|
-    defaults = { to: ['user@example.com'], cc: nil, bcc: nil, from: ['app@example.com'], subject: 'Welcome' }
-    fake_mail.new(**defaults, **headers, mime_type: mime_type, decoded: body, attachment: attachment,
-                                         html_part: html_part && fake_part.new(html_part), text_part: text_part && fake_part.new(text_part))
+  define_method(:part) do |mime_type, body, content_disposition = nil|
+    fake_mail.new(mime_type: mime_type, decoded: body, content_disposition: content_disposition)
+  end
+
+  define_method(:mail) do |parts: nil, mime_type: 'text/plain', body: 'Hello', content_disposition: nil, **headers|
+    fake_mail.new(to: ['user@example.com'], from: ['app@example.com'], subject: 'Welcome', **headers,
+                  mime_type: parts ? 'multipart/alternative' : mime_type, decoded: body,
+                  content_disposition: content_disposition, all_parts: parts)
   end
 
   def run(options = nil)
@@ -36,15 +38,15 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
   end
 
   it 'returns the sent mail, oldest first, with its HTML and text parts' do
-    deliveries << mail(subject: 'First', html_part: '<p>Hi</p>', text_part: 'Hi')
+    deliveries << mail(subject: 'First', parts: [part('text/plain', 'Hi'), part('text/html', '<p>Hi</p>')])
     deliveries << mail(subject: 'Second', to: ['other@example.com'], cc: ['cc@example.com'])
 
-    expect(run).to eq([
-                        { 'to' => ['user@example.com'], 'cc' => [], 'bcc' => [], 'from' => ['app@example.com'],
-                          'subject' => 'First', 'html' => '<p>Hi</p>', 'text' => 'Hi' },
-                        { 'to' => ['other@example.com'], 'cc' => ['cc@example.com'], 'bcc' => [], 'from' => ['app@example.com'],
-                          'subject' => 'Second', 'html' => nil, 'text' => 'Hello' }
-                      ])
+    expect(run).to eq(
+      [{ 'to' => ['user@example.com'], 'cc' => [], 'bcc' => [], 'from' => ['app@example.com'],
+         'subject' => 'First', 'html' => '<p>Hi</p>', 'text' => 'Hi' },
+       { 'to' => ['other@example.com'], 'cc' => ['cc@example.com'], 'bcc' => [], 'from' => ['app@example.com'],
+         'subject' => 'Second', 'html' => nil, 'text' => 'Hello' }]
+    )
     expect(deliveries.size).to eq(2)
   end
 
@@ -53,38 +55,23 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     expect(run.first.values_at('html', 'text')).to eq(['<p>Hi</p>', nil])
   end
 
-  it 'returns neither html nor text for a single-part attachment' do
-    deliveries << mail(mime_type: 'application/pdf', body: "%PDF-1.7\xFF".b)
-    expect(run.first.values_at('html', 'text')).to eq([nil, nil])
+  it 'never returns an attachment as a body, even one without a filename' do
+    deliveries << mail(mime_type: 'application/pdf', body: '%PDF')
+    deliveries << mail(body: 'report,rows', content_disposition: 'attachment')
+    deliveries << mail(parts: [part('text/html', '<p>Hi</p>'), part('text/plain', 'report,rows', 'attachment')])
+
+    expect(run.map { |email| email.values_at('html', 'text') }).to eq([[nil, nil], [nil, nil], ['<p>Hi</p>', nil]])
   end
 
-  it 'returns neither html nor text for a single-part text attachment' do
-    deliveries << mail(mime_type: 'text/plain', body: 'report,rows', attachment: true)
-    expect(run.first.values_at('html', 'text')).to eq([nil, nil])
+  it 'returns valid UTF-8 for a subject or body with invalid bytes' do
+    deliveries << mail(subject: "Re\xFF".b, body: "caf\xE9".b)
+    expect(run.first.values_at('subject', 'text')).to eq(["Re�", "caf�"])
   end
 
-  it 'returns valid UTF-8 for a text part with invalid bytes' do
-    deliveries << mail(body: "caf\xE9".b)
-    expect(run.first['text']).to eq("caf\uFFFD")
-    expect(run.first['text'].encoding).to eq(Encoding::UTF_8)
-  end
-
-  it 'keeps mail sent after a clearing call took the list' do
-    deliveries << mail(subject: 'Read')
-    list = deliveries
-    newer = mail(subject: 'Newer')
-    # The app sends more mail once the call has taken the list.
-    deliveries.define_singleton_method(:shift) { |*args| super(*args).tap { list << newer } }
-
-    expect(run({ 'clear' => true }).map { |email| email['subject'] }).to eq(['Read'])
-    expect(deliveries).to eq([newer])
-  end
-
-  it 'empties the list when asked to clear it' do
+  it 'empties the list when asked to clear it, returning nothing' do
     deliveries << mail
-    expect(run({ 'clear' => true }).size).to eq(1)
+    expect(run({ 'clear' => true })).to eq([])
     expect(deliveries).to be_empty
-    expect(run).to eq([])
   end
 
   it 'fails readably when mail is not delivered with the :test method' do

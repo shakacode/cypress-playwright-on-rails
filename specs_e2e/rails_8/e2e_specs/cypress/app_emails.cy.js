@@ -24,9 +24,10 @@ describe('cy.appEmails', () => {
     cy.contains('Hello mail')
   })
 
-  it('returns only newer mail after clearing', () => {
+  it('empties the list when clearing', () => {
     cy.appEval("PostMailer.created(Post.create!(title: 'First')).deliver_now; nil")
-    cy.appEmails({ clear: true }).should('have.length', 1)
+    cy.appEmails().should('have.length', 1)
+    cy.appEmails({ clear: true }).should('be.empty')
     cy.appEmails().should('be.empty')
   })
 
@@ -34,14 +35,18 @@ describe('cy.appEmails', () => {
     cy.appEval(`
       ActionMailer::Base.deliveries << Mail.new(to: 'a@example.com', subject: 'Page', content_type: 'text/html', body: '<p>Hi</p>')
       ActionMailer::Base.deliveries << Mail.new(to: 'a@example.com', subject: 'Report', content_disposition: 'attachment', body: 'col1,col2')
+      mixed = Mail.new(to: 'a@example.com', subject: 'Mixed')
+      mixed.html_part = Mail::Part.new(content_type: 'text/html', body: '<p>Hello</p>')
+      mixed.add_part(Mail::Part.new(content_type: 'text/plain', content_disposition: 'attachment', body: 'col1,col2'))
+      ActionMailer::Base.deliveries << mixed
       nil
     `)
-    cy.appEmails({ clear: true }).then((emails) => {
+    cy.appEmails().then((emails) => {
       expect(emails.map((email) => [email.subject, email.html, email.text])).to.deep.equal([
         ['Page', '<p>Hi</p>', null],
         ['Report', null, null],
+        ['Mixed', '<p>Hello</p>', null],
       ])
     })
-    cy.appEmails().should('be.empty')
   })
 })
