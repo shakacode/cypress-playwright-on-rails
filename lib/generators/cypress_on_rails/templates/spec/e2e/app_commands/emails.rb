@@ -13,11 +13,16 @@ end
 
 clear = command_options.is_a?(Hash) && [true, 'true'].include?(command_options['clear'] || command_options[:clear])
 deliveries = ActionMailer::Base.deliveries
-sent = clear ? deliveries.shift(deliveries.size) : deliveries.dup
+sent = deliveries.dup
+# Valid UTF-8, so the reply always encodes as JSON, even for a part in an unexpected charset.
+body = ->(part) { part && part.decoded.encode('UTF-8', invalid: :replace, undef: :replace).scrub }
 
-sent.map do |mail|
+emails = sent.map do |mail|
   html = mail.multipart? ? mail.html_part : (mail if mail.mime_type == 'text/html')
-  text = mail.multipart? ? mail.text_part : (mail unless mail.mime_type == 'text/html')
-  { 'to' => mail.to, 'cc' => mail.cc, 'bcc' => mail.bcc, 'from' => mail.from, 'subject' => mail.subject,
-    'html' => html&.decoded, 'text' => text&.decoded }
+  text = mail.multipart? ? mail.text_part : (mail if [nil, 'text/plain'].include?(mail.mime_type))
+  { 'to' => Array(mail.to), 'cc' => Array(mail.cc), 'bcc' => Array(mail.bcc), 'from' => Array(mail.from),
+    'subject' => mail.subject, 'html' => body.call(html), 'text' => body.call(text) }
 end
+# Only once the reply is built; mail sent meanwhile is newer, so it stays.
+deliveries.shift(sent.size) if clear
+emails

@@ -39,8 +39,8 @@ it('sends a confirmation email', () => {
     const email = emails[emails.length - 1]
     expect(email.to).to.deep.equal(['someone@example.com'])
     expect(email.subject).to.equal('Confirm your account')
-    const link = Cypress.$(email.html).find('a').attr('href')
-    cy.visit(new URL(link).pathname)
+    const { pathname, search, hash } = new URL(Cypress.$(email.html).find('a').attr('href'))
+    cy.visit(pathname + search + hash) // keeps a ?token=... in the link
   })
 })
 ```
@@ -65,8 +65,12 @@ test('sends a confirmation email', async ({ page }) => {
 ## What the helpers return
 
 Each email is `{ to, cc, bcc, from, subject, html, text }`, oldest first. The address fields are
-arrays, and `html` or `text` is `null` when the email has no such part. `{ clear: true }` returns
+arrays, empty when the email has none, and `html` or `text` is `null` when the email has no HTML or
+plain-text part, such as a single-part attachment. `{ clear: true }` returns
 the list and empties it, so the next call returns only newer mail.
+
+Reading mail logs the reply, bodies included, at the debug level, as every app command's reply
+is. Keep the test server's log level above debug if that matters.
 
 When the tests run in parallel against one server, every test sees every test's mail, and one
 test's `clear` empties the list for all of them. Find the email by its recipient instead of
@@ -79,10 +83,10 @@ If the delivery method is not `:test`, the command fails with a message that say
 The install generator only adds these files to new installs. To add them to an existing one,
 upgrade the gem, then copy:
 
-1. [`emails.rb`](../lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
+1. [`emails.rb`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
    your `app_commands` folder.
 2. The `appEmails` command from the generated Cypress
-   [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js),
+   [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js),
    or the `appEmails` function from the Playwright
-   [`support/on-rails.js`](../lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
+   [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
    along with its entry in the `export { ... }` list.

@@ -38,9 +38,9 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     deliveries << mail(subject: 'Second', to: ['other@example.com'], cc: ['cc@example.com'])
 
     expect(run).to eq([
-                        { 'to' => ['user@example.com'], 'cc' => nil, 'bcc' => nil, 'from' => ['app@example.com'],
+                        { 'to' => ['user@example.com'], 'cc' => [], 'bcc' => [], 'from' => ['app@example.com'],
                           'subject' => 'First', 'html' => '<p>Hi</p>', 'text' => 'Hi' },
-                        { 'to' => ['other@example.com'], 'cc' => ['cc@example.com'], 'bcc' => nil, 'from' => ['app@example.com'],
+                        { 'to' => ['other@example.com'], 'cc' => ['cc@example.com'], 'bcc' => [], 'from' => ['app@example.com'],
                           'subject' => 'Second', 'html' => nil, 'text' => 'Hello' }
                       ])
     expect(deliveries.size).to eq(2)
@@ -49,6 +49,28 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
   it 'returns a single-part HTML mail as html' do
     deliveries << mail(mime_type: 'text/html', body: '<p>Hi</p>')
     expect(run.first.values_at('html', 'text')).to eq(['<p>Hi</p>', nil])
+  end
+
+  it 'returns neither html nor text for a single-part attachment' do
+    deliveries << mail(mime_type: 'application/pdf', body: "%PDF-1.7\xFF".b)
+    expect(run.first.values_at('html', 'text')).to eq([nil, nil])
+  end
+
+  it 'returns valid UTF-8 for a text part with invalid bytes' do
+    deliveries << mail(body: "caf\xE9".b)
+    expect(run.first['text']).to eq("caf\uFFFD")
+    expect(run.first['text'].encoding).to eq(Encoding::UTF_8)
+  end
+
+  it 'keeps mail sent while the list is being read when clearing' do
+    newer = mail(subject: 'Newer')
+    deliveries << mail(subject: 'Read')
+    list = deliveries
+    # Another request delivers mail right after the command copies the list.
+    deliveries.define_singleton_method(:dup) { super().tap { list << newer } }
+
+    expect(run({ 'clear' => true }).map { |email| email['subject'] }).to eq(['Read'])
+    expect(deliveries).to eq([newer])
   end
 
   it 'empties the list when asked to clear it' do

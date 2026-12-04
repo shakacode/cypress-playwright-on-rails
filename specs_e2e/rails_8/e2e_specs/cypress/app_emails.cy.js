@@ -18,14 +18,14 @@ describe('cy.appEmails', () => {
       expect(email.from).to.deep.equal(['posts@example.com'])
       expect(email.subject).to.equal('New post: Hello mail')
       expect(email.text).to.contain('A new post was created: Hello mail')
-      const link = Cypress.$(email.html).find('a').attr('href')
-      cy.visit(new URL(link).pathname)
+      const { pathname, search } = new URL(Cypress.$(email.html).find('a').attr('href'))
+      cy.visit(pathname + search)
     })
     cy.contains('Hello mail')
   })
 
   it('returns only newer mail after clearing', () => {
-    cy.appEval("PostMailer.created(Post.create!(title: 'First')).deliver_now")
+    cy.appEval("PostMailer.created(Post.create!(title: 'First')).deliver_now; nil")
     cy.appEmails({ clear: true }).should('have.length', 1)
     cy.appEmails().should('be.empty')
   })

@@ -59,7 +59,8 @@ cd test
 cp -fv ../../playwright.config.js .
 npx playwright install-deps
 npx playwright install
-npx playwright test test/playwright
+# One worker: the specs share one server, its database and its sent-mail list.
+npx playwright test test/playwright --workers=1
 # npx playwright show-report
 
 echo '-- stop rails server'
