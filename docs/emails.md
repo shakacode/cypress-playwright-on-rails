@@ -72,14 +72,14 @@ holding test data.
 
 The list is shared by every test that talks to the server. When tests run in parallel, such as
 Playwright's default workers or several browser projects, one test's `clear` removes another's
-mail. Run the tests that read mail with one worker (`npx playwright test --workers=1`).
+mail. Run the tests that read mail with one worker: set `workers: 1` in `playwright.config.js`.
 
 If the delivery method is not `:test`, the command fails with a message that says so.
 
 ## Apps installed before `appEmails`
 
-Upgrade the gem, then either re-run the install generator, which adds `emails.rb` and asks before
-replacing your support files, or copy the pieces yourself:
+The install generator only adds these files to new installs. To add them to an existing one,
+upgrade the gem, then copy:
 
 1. [`emails.rb`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
    your `app_commands` folder.

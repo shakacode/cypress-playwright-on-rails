@@ -9,6 +9,8 @@ describe('cy.appEmails', () => {
     cy.get('#post_title').type('Hello mail')
     cy.get('input[type=submit]').click()
     cy.contains('Post was successfully created.')
+    cy.location('pathname').as('postPath')
+    cy.visit('/')
 
     cy.appEmails().then((emails) => {
       expect(emails).to.have.length(1)
@@ -22,7 +24,7 @@ describe('cy.appEmails', () => {
       const { pathname, search } = new URL(link)
       cy.visit(pathname + search)
     })
-    cy.location('pathname').should('match', /^\/posts\/\d+$/)
+    cy.get('@postPath').then((postPath) => cy.location('pathname').should('eq', postPath))
 
     cy.appEmails({ clear: true }).should('be.empty')
     cy.appEmails().should('be.empty')

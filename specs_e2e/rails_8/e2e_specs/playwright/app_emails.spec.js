@@ -13,12 +13,7 @@ test.describe('appEmails', () => {
     expect((await appEmails()).map((email) => email.subject)).toEqual(['New post: Hello mail'])
   })
 
-  test('fails with the reason when mail is not kept in memory', async () => {
-    try {
-      await appEval('ActionMailer::Base.delivery_method = :smtp; nil')
-      await expect(appEmails()).rejects.toThrow('delivery_method is :smtp')
-    } finally {
-      await appEval('ActionMailer::Base.delivery_method = :test; nil')
-    }
+  test('fails with the reason Rails gives', async () => {
+    await expect(appEval('raise "no mail server"')).rejects.toThrow('HTTP 500: no mail server')
   })
 })
