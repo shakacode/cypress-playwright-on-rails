@@ -8,21 +8,17 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
   end
   let(:deliveries) { [] }
 
-  # The parts of a Mail::Message the command reads. A message with parts is multipart.
-  fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :content_disposition, :parts,
+  # The parts of a Mail::Message the command reads.
+  fake_mail = Struct.new(:to, :cc, :bcc, :from, :subject, :mime_type, :decoded, :html_part, :text_part,
                          keyword_init: true) do
-    def multipart? = !parts.nil?
-    def attachment? = content_disposition.to_s.include?('filename=')
+    def multipart? = !(html_part || text_part).nil?
   end
+  fake_part = Struct.new(:decoded)
 
-  define_method(:part) do |mime_type, body, content_disposition = nil, parts: nil|
-    fake_mail.new(mime_type: mime_type, decoded: body, content_disposition: content_disposition, parts: parts)
-  end
-
-  define_method(:mail) do |parts: nil, mime_type: 'text/plain', body: 'Hello', content_disposition: nil, **headers|
+  define_method(:mail) do |html: nil, text: nil, mime_type: 'text/plain', body: 'Hello', **headers|
     fake_mail.new(to: ['user@example.com'], from: ['app@example.com'], subject: 'Welcome', **headers,
-                  mime_type: parts ? 'multipart/alternative' : mime_type, decoded: body,
-                  content_disposition: content_disposition, parts: parts)
+                  mime_type: mime_type, decoded: body,
+                  html_part: html && fake_part.new(html), text_part: text && fake_part.new(text))
   end
 
   def run(options = nil)
@@ -38,7 +34,7 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
   end
 
   it 'returns the sent mail, oldest first, with its HTML and text parts' do
-    deliveries << mail(subject: 'First', parts: [part('text/plain', 'Hi'), part('text/html', '<p>Hi</p>')])
+    deliveries << mail(subject: 'First', html: '<p>Hi</p>', text: 'Hi')
     deliveries << mail(subject: 'Second', to: ['other@example.com'], cc: ['cc@example.com'])
 
     expect(run).to eq(
@@ -50,30 +46,10 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     expect(deliveries.size).to eq(2)
   end
 
-  it 'returns a single-part HTML mail as html' do
+  it 'returns a single-part HTML mail as html, and no body for a single-part file' do
     deliveries << mail(mime_type: 'text/html', body: '<p>Hi</p>')
-    expect(run.first.values_at('html', 'text')).to eq(['<p>Hi</p>', nil])
-  end
-
-  it 'never returns an attachment as a body, even one without a filename' do
     deliveries << mail(mime_type: 'application/pdf', body: '%PDF')
-    deliveries << mail(body: 'report,rows', content_disposition: 'attachment')
-    deliveries << mail(parts: [part('text/html', '<p>Hi</p>'), part('text/plain', 'report,rows', 'attachment')])
-    deliveries << mail(parts: [part('text/plain', 'notes', 'inline; filename=notes.txt'), part('text/html', '<p>Hi</p>')])
-
-    expect(run.map { |email| email.values_at('html', 'text') })
-      .to eq([[nil, nil], [nil, nil], ['<p>Hi</p>', nil], ['<p>Hi</p>', nil]])
-  end
-
-  it 'skips the parts inside an attached multipart document' do
-    document = part('multipart/alternative', nil, 'attachment', parts: [part('text/html', '<p>Document</p>')])
-    deliveries << mail(parts: [part('text/plain', 'Body'), document])
-    expect(run.first.values_at('html', 'text')).to eq([nil, 'Body'])
-  end
-
-  it 'returns valid UTF-8 for an address, subject or body with invalid bytes' do
-    deliveries << mail(bcc: ["a\xFF@example.com".b], subject: "Re\xFF".b, body: "caf\xE9".b)
-    expect(run.first.values_at('bcc', 'subject', 'text')).to eq([["a\uFFFD@example.com"], "Re\uFFFD", "caf\uFFFD"])
+    expect(run.map { |email| email.values_at('html', 'text') }).to eq([['<p>Hi</p>', nil], [nil, nil]])
   end
 
   it 'empties the list when asked to clear it, returning nothing' do

@@ -40,7 +40,6 @@ it('sends a confirmation email', () => {
     const email = emails[emails.length - 1]
     expect(email.to).to.deep.equal(['someone@example.com'])
     expect(email.subject).to.equal('Confirm your account')
-    // DOMParser builds an inert document, so images in the email are not fetched.
     const link = new DOMParser().parseFromString(email.html, 'text/html').querySelector('a').href
     const { pathname, search, hash } = new URL(link)
     cy.visit(pathname + search + hash) // keeps a ?token=... in the link
@@ -69,8 +68,10 @@ test('sends a confirmation email', async ({ page }) => {
 ## What the helpers return
 
 Each email is `{ to, cc, bcc, from, subject, html, text }`, oldest first. The address fields are
-arrays, empty when the email has none, and `html` or `text` is `null` when the email has no HTML or
-plain-text part, such as an attachment. `{ clear: true }` empties the list instead and returns `[]`.
+arrays, empty when the email has none. `html` and `text` come from Mail's `html_part` and
+`text_part`, or from the email itself when it has one part; either is `null` when there is none.
+Email with an unusual layout may not split this way: edit `app_commands/emails.rb` to read its
+parts. `{ clear: true }` empties the list instead and returns `[]`.
 
 Like every app command's reply, the mail, bodies included, can end up in the test server's debug
 log and in a Playwright trace (the generated config records one on a retried test). Treat both as
@@ -84,8 +85,8 @@ If the delivery method is not `:test`, the command fails with a message that say
 
 ## Apps installed before `appEmails`
 
-The install generator only adds these files to new installs. To add them to an existing one,
-upgrade the gem, then copy:
+Upgrade the gem, then either re-run the install generator, which adds `emails.rb` and asks before
+replacing your support files, or copy the pieces yourself:
 
 1. [`emails.rb`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
    your `app_commands` folder.
