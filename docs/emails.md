@@ -24,11 +24,10 @@ test before reading mail, for example with Delayed Job:
 cy.appEval('Delayed::Worker.new.work_off')
 ```
 
-The list lives in one server process, so the test server must run as a single Puma process.
-`rails server`, which the gem's managed server runs, loads `config/puma/test.rb` in test when it
-exists, otherwise `config/puma.rb`, and starts one process unless that file's `workers` line or
-`WEB_CONCURRENCY` asks for more. Start the test server with `WEB_CONCURRENCY=0`, and make sure any
-`workers` line in the file it loads gives 0.
+The list lives in one server process, so the test server must run as a single Puma process; its
+log then says `Puma starting in single mode`. Starting it with `WEB_CONCURRENCY=0` does that,
+unless a `workers` line in the Puma config it loads (`config/puma/test.rb` when that exists,
+otherwise `config/puma.rb`) asks for more.
 
 ## Cypress
 
@@ -80,8 +79,6 @@ server, such as Playwright's default workers, several browser projects or CI sha
 `workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server, and
 its own job queue if jobs go through a shared one.
 
-If the delivery method is not `:test`, the command fails with a message that says so.
-
 ## Apps installed before `appEmails`
 
 Upgrade the gem, copy `e2e/app_commands/emails.rb` from its templates, in
@@ -96,10 +93,12 @@ Cypress.Commands.add('appEmails', (options) => cy.app('emails', options))
 const appEmails = (options) => app('emails', options)
 ```
 
-`appEmails()` must yield the list of emails, the command's result. Two older helper shapes need a
-change:
+`appEmails()` must yield the list of emails, the command's result. Helpers from older installs may
+need a change, which the generated `support/on-rails.js` in the same templates folder shows:
 
 - A Cypress `cy.app` that yields the HTTP response: add `.then((response) => response.body[0])`
   to `appEmails` only, so other callers keep the response.
-- A Playwright `appCommands` generated before 1.21 returns `response.body` without calling it,
-  so `app` returns `undefined` for every command. Make it return `await response.json()`.
+- A Playwright `appCommands` must return `response.json()`, not `response.body`, and on failure
+  report the `message` Rails returns rather than only asserting `response.ok()`.
+- When the server uses `CYPRESS_ON_RAILS_TOKEN`, either runner's requests must send it in the
+  `X-Cypress-On-Rails-Token` header.
