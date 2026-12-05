@@ -24,9 +24,10 @@ test before reading mail, for example with Delayed Job:
 cy.appEval('Delayed::Worker.new.work_off')
 ```
 
-The list lives in one server process, so the test server must run as a single Puma process. In
-the test environment, `rails server`, which the gem's managed server runs, loads
-`config/puma/test.rb` instead of `config/puma.rb` when it exists; put `workers 0` there.
+The list lives in one server process, so the test server must run as a single Puma process.
+`rails server`, which the gem's managed server runs, starts one unless the environment sets
+`WEB_CONCURRENCY` or `config/puma.rb` calls `workers`. Start the test server with
+`WEB_CONCURRENCY=0`, and keep any `workers` call out of the test environment.
 
 ## Cypress
 
@@ -53,13 +54,11 @@ it('sends a confirmation email', () => {
 
 ## Playwright
 
-The same calls, inside a test:
+Import `appEmails` from `support/on-rails` and make the same calls:
 
 ```js
-import { appEmails } from '../support/on-rails'
-
 await appEmails({ clear: true }) // in beforeEach
-const emails = await appEmails() // once the page shows that the mail was sent
+const emails = await appEmails() // in the test, once the page shows that the mail was sent
 ```
 
 ## What the helpers return
@@ -87,8 +86,9 @@ To add them to an existing install, upgrade the gem, then copy from its template
 `$(bundle info --path cypress-on-rails)/lib/generators/cypress_on_rails/templates/spec`:
 
 1. `e2e/app_commands/emails.rb` into your `app_commands` folder.
-2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`; it expects `cy.app`
-   to yield the command's result, as the generated one does. For Playwright, the
+2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`. It expects `cy.app`
+   to yield the command's result: if yours yields the HTTP response, make it yield
+   `response.body[0]`, as the generated `appCommands` and `app` do. For Playwright, the
    `appEmails` function from `playwright/support/on-rails.js`, exported the way your helper exports
    the others. If a failed command does not show the reason Rails gives, make your `appCommands`
    report it; the generated `if (!response.ok()) { ... }` block shows how.
