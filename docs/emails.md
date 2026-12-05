@@ -17,9 +17,9 @@ config.action_mailer.default_url_options = { host: 'localhost' }
 ```
 
 The mail must also be sent from that server's own process. `deliver_now` is. For `deliver_later`,
-either run jobs inline (`config.active_job.queue_adapter = :inline`) or, when no separate worker
-consumes the queue, work off the queue from the test before reading mail, for example with Delayed
-Job:
+either run jobs inline (`config.active_job.queue_adapter = :inline`, which cannot run
+`deliver_later(wait:)`) or, when no separate worker consumes the queue, work off the queue from the
+test before reading mail, for example with Delayed Job:
 
 ```js
 cy.appEval('Delayed::Worker.new.work_off')
@@ -76,9 +76,10 @@ holding test data.
 
 The list is shared by every test that talks to the server. When tests run in parallel against one
 server, such as Playwright's default workers, several browser projects or CI shards, one test's
-`clear` removes another's mail. Run the tests that read mail one at a time per server: set
-`workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server, and
-its own job queue if jobs go through a shared one.
+`clear` removes another's mail, and mail another test sends lands in the same list. Run tests one
+at a time per server while any of them reads mail: set `workers: 1` in `playwright.config.js`, and
+give each concurrent CI shard its own Rails server, and its own job queue if jobs go through a
+shared one.
 
 ## Apps installed before `appEmails`
 
