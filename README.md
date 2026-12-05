@@ -543,6 +543,11 @@ describe('My First Test', () => {
 })
 ```
 
+### Checking sent emails
+
+`cy.appEmails()` (Cypress) and `appEmails()` (Playwright) return the mail the app sent, so a test
+can check it and follow its links without a mail server. See [Checking sent emails](docs/emails.md).
+
 ### Example of using scenario with Playwright
 
 Scenarios are named `before` blocks that you can reference in your test.

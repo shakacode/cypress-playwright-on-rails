@@ -7,6 +7,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Check sent emails from a test**: New `cy.appEmails` (Cypress) and `appEmails` (Playwright) helpers return the mail the app sent through ActionMailer's `:test` delivery method, with `{ clear: true }` to empty the list, through a generated `app_commands/emails.rb`. See `docs/emails.md`. [PR 283](https://github.com/shakacode/cypress-playwright-on-rails/pull/283) by [Seifeldin7](https://github.com/Seifeldin7).
+
+### Changed
+- **Readable Playwright command errors**: The generated Playwright `appCommands` now fails with the reason Rails gives, such as an error the command raised, instead of a bare failed assertion. [PR 283](https://github.com/shakacode/cypress-playwright-on-rails/pull/283) by [Seifeldin7](https://github.com/Seifeldin7).
+
 ## [1.21.0] - 2026-12-01
 
 ### Breaking

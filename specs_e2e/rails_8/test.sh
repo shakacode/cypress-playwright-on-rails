@@ -21,6 +21,7 @@ bundle exec ./bin/rails db:create db:migrate
 echo '-- cypress install'
 bundle exec ./bin/rails g cypress_on_rails:install --install_folder=test --framework cypress --install_with=npm --force
 rm -vf test/cypress/e2e/rails_examples/using_vcr.cy.js
+cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/
 
 echo '-- transactional server smoke test (Puma with more than one thread)'
 # Boots a real server through CypressOnRails::Server with transactional_server
@@ -33,7 +34,8 @@ echo '-- start rails server'
 # make sure the server is not running
 (kill -9 `cat ../server.pid` || true )
 
-bundle exec ./bin/rails server -p 5017 -e test -P ../server.pid &
+# One Puma process, even if the shell sets WEB_CONCURRENCY: sent mail lives in that process.
+WEB_CONCURRENCY=0 bundle exec ./bin/rails server -p 5017 -e test -P ../server.pid &
 sleep 2 # give rails a chance to start up correctly
 
 echo '-- cypress run'
@@ -51,13 +53,15 @@ echo '-- playwright install'
 cd ..
 bundle exec ./bin/rails g cypress_on_rails:install --install_folder=test --framework playwright --install_with=npm --force
 rm -vf test/playwright/e2e/rails_examples/using_vcr.cy.js
+cp -fv e2e_specs/playwright/app_emails.spec.js test/playwright/e2e/
 
 echo '-- playwright run'
 cd test
 cp -fv ../../playwright.config.js .
 npx playwright install-deps
 npx playwright install
-npx playwright test test/playwright
+# One worker: the specs share one server, its database and its sent-mail list.
+npx playwright test test/playwright --workers=1
 # npx playwright show-report
 
 echo '-- stop rails server'
