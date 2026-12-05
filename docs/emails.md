@@ -49,20 +49,13 @@ it('sends a confirmation email', () => {
 
 ## Playwright
 
+The same calls, inside a test:
+
 ```js
 import { appEmails } from '../support/on-rails'
 
-test.beforeEach(async () => {
-  await appEmails({ clear: true })
-})
-
-test('sends a confirmation email', async ({ page }) => {
-  await page.click('[data-cy=signUp]')
-  await expect(page.getByText('Check your email')).toBeVisible() // the mail has been sent
-
-  const emails = await appEmails()
-  expect(emails.at(-1).subject).toBe('Confirm your account')
-})
+await appEmails({ clear: true }) // in beforeEach
+const emails = await appEmails() // once the page shows that the mail was sent
 ```
 
 ## What the helpers return

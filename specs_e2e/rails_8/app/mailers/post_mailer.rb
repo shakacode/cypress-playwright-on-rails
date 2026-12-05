@@ -4,6 +4,7 @@ class PostMailer < ActionMailer::Base
 
   def created(post)
     @post = post
+    attachments['post.txt'] = post.title
     mail(to: 'editor@example.com', subject: "New post: #{post.title}")
   end
 end

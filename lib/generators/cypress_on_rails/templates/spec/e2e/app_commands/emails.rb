@@ -15,10 +15,10 @@ if command_options.is_a?(Hash) && command_options['clear'] == true
   ActionMailer::Base.deliveries.clear
   []
 else
-  ActionMailer::Base.deliveries.map do |mail|
-    # Mail's html_part and text_part skip attachments; a single-part mail is its own body.
+  ActionMailer::Base.deliveries.dup.map do |mail|
+    # Mail's own html_part and text_part, or the mail itself when it has one part.
     html = mail.multipart? ? mail.html_part : (mail if mail.mime_type == 'text/html')
-    text = mail.multipart? ? mail.text_part : (mail if [nil, 'text/plain'].include?(mail.mime_type))
+    text = mail.multipart? ? mail.text_part : (mail if mail.mime_type == 'text/plain')
     { 'to' => Array(mail.to), 'cc' => Array(mail.cc), 'bcc' => Array(mail.bcc), 'from' => Array(mail.from),
       'subject' => mail.subject, 'html' => html&.decoded, 'text' => text&.decoded }
   end
