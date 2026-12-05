@@ -12,9 +12,8 @@ the `:test` method in the server the tests talk to:
 ```ruby
 # config/environments/test.rb, or wherever the test server's environment is configured
 config.action_mailer.delivery_method = :test
-# Links in the mail need the test server's port. The gem's managed server picks a free port
-# unless CYPRESS_RAILS_PORT sets one, so set it and use it here too.
-config.action_mailer.default_url_options = { host: 'localhost', port: ENV.fetch('CYPRESS_RAILS_PORT', 5017) }
+# Any host works: the recipe below visits only the link's path, on the server under test.
+config.action_mailer.default_url_options = { host: 'localhost' }
 ```
 
 The mail must also be sent from that server's own process. `deliver_now` is. For `deliver_later`,
@@ -25,9 +24,9 @@ test before reading mail, for example with Delayed Job:
 cy.appEval('Delayed::Worker.new.work_off')
 ```
 
-The list lives in one server process, so the test server must run as a single Puma process. The
-[dedicated Puma config](./STREAMING_AND_MULTI_PROCESS_APPS.md#an-explicit-rails--renderer-recipe)
-for tests does that without touching the one production uses.
+The list lives in one server process, so the test server must run as a single Puma process. In
+the test environment, `rails server`, which the gem's managed server runs, loads
+`config/puma/test.rb` instead of `config/puma.rb` when it exists; put `workers 0` there.
 
 ## Cypress
 
@@ -37,6 +36,7 @@ beforeEach(() => {
 })
 
 it('sends a confirmation email', () => {
+  cy.visit('/sign_up')
   cy.get('[data-cy=signUp]').click()
   cy.contains('Check your email') // wait until the request that sends the mail has finished
 
@@ -87,7 +87,8 @@ To add them to an existing install, upgrade the gem, then copy from its template
 `$(bundle info --path cypress-on-rails)/lib/generators/cypress_on_rails/templates/spec`:
 
 1. `e2e/app_commands/emails.rb` into your `app_commands` folder.
-2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`. For Playwright, the
+2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`; it expects `cy.app`
+   to yield the command's result, as the generated one does. For Playwright, the
    `appEmails` function from `playwright/support/on-rails.js`, exported the way your helper exports
    the others. If a failed command does not show the reason Rails gives, make your `appCommands`
    report it; the generated `if (!response.ok()) { ... }` block shows how.
