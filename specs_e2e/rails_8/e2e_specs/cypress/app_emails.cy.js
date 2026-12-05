@@ -9,7 +9,7 @@ describe('cy.appEmails', () => {
     cy.get('#post_title').type('Hello mail')
     cy.get('input[type=submit]').click()
     cy.contains('Post was successfully created.')
-    cy.location('pathname').as('postPath')
+    cy.location('pathname').as('postPath', { type: 'static' }) // the path now, not when read
     cy.visit('/')
 
     cy.appEmails().then((emails) => {

@@ -78,8 +78,7 @@ If the delivery method is not `:test`, the command fails with a message that say
 
 ## Apps installed before `appEmails`
 
-The install generator only adds these files to new installs. To add them to an existing one,
-upgrade the gem, then copy:
+To add them to an existing install, upgrade the gem, then copy:
 
 1. [`emails.rb`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
    your `app_commands` folder.

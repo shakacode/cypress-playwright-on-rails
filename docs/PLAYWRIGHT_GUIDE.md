@@ -159,7 +159,7 @@ module.exports = {
   appFactories,
   appFixtures,
   appClean,
-  appEval
+  appEval,
   appEmails,
 };
 ```
