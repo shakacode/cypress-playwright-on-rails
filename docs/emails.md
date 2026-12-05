@@ -25,9 +25,8 @@ cy.appEval('Delayed::Worker.new.work_off')
 ```
 
 The list lives in one server process, so the test server must run as a single Puma process; its
-log then says `Puma starting in single mode`. Starting it with `WEB_CONCURRENCY=0` does that,
-unless a `workers` line in the Puma config it loads (`config/puma/test.rb` when that exists,
-otherwise `config/puma.rb`) asks for more.
+log then says `Puma starting in single mode`. If it says cluster mode, start it with
+`WEB_CONCURRENCY=0`, or set `workers 0` in the Puma config it loads.
 
 ## Cypress
 
@@ -83,7 +82,8 @@ its own job queue if jobs go through a shared one.
 
 Upgrade the gem, copy `e2e/app_commands/emails.rb` from its templates, in
 `$(bundle info --path cypress-on-rails)/lib/generators/cypress_on_rails/templates/spec`, into your
-`app_commands` folder, and add the helper beside your others:
+`app_commands` folder (if you already have an `emails.rb`, compare it and its callers first), and
+add the helper beside your others:
 
 ```js
 // Cypress, cypress/support/on-rails.js

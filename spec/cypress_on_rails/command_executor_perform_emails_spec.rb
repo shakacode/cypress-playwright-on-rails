@@ -52,7 +52,7 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
     expect(run.map { |email| email.values_at('html', 'text') }).to eq([['<p>Hi</p>', nil], [nil, nil]])
   end
 
-  it 'empties the list when asked to clear it, returning nothing' do
+  it 'empties the list when asked to clear it, returning an empty list' do
     deliveries << mail
     expect(run({ 'clear' => true })).to eq([])
     expect(deliveries).to be_empty
