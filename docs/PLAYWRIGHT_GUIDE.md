@@ -148,10 +148,6 @@ async function appEval(code) {
   return app('eval', { code });
 }
 
-async function appEmails(options) {
-  return app('emails', options);
-}
-
 module.exports = {
   app,
   appCommands,
@@ -159,8 +155,7 @@ module.exports = {
   appFactories,
   appFixtures,
   appClean,
-  appEval,
-  appEmails,
+  appEval
 };
 ```
 
