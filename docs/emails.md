@@ -17,8 +17,9 @@ config.action_mailer.default_url_options = { host: 'localhost' }
 ```
 
 The mail must also be sent from that server's own process. `deliver_now` is. For `deliver_later`,
-either run jobs inline (`config.active_job.queue_adapter = :inline`) or work off the queue from the
-test before reading mail, for example with Delayed Job:
+either run jobs inline (`config.active_job.queue_adapter = :inline`) or, when no separate worker
+consumes the queue, work off the queue from the test before reading mail, for example with Delayed
+Job:
 
 ```js
 cy.appEval('Delayed::Worker.new.work_off')
@@ -26,7 +27,8 @@ cy.appEval('Delayed::Worker.new.work_off')
 
 The list lives in one server process, so the test server must run as a single Puma process; its
 log then says `Puma starting in single mode`. If it says cluster mode, start it with
-`WEB_CONCURRENCY=0`, or set `workers 0` in the Puma config it loads.
+`WEB_CONCURRENCY=0`. If a `workers` line in your Puma config still asks for more, make that line
+give 0 only when the test server's environment loads it, so production keeps its workers.
 
 ## Cypress
 
@@ -98,7 +100,8 @@ need a change, which the generated `support/on-rails.js` in the same templates f
 
 - A Cypress `cy.app` that yields the HTTP response: add `.then((response) => response.body[0])`
   to `appEmails` only, so other callers keep the response.
-- A Playwright `appCommands` must return `response.json()`, not `response.body`, and on failure
+- A Playwright `app` must resolve to the command's result: a helper that does
+  `return response.body` (without calling it) needs `return response.json()`. On failure, it should
   report the `message` Rails returns rather than only asserting `response.ok()`.
 - When the server uses `CYPRESS_ON_RAILS_TOKEN`, either runner's requests must send it in the
   `X-Cypress-On-Rails-Token` header.
