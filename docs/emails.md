@@ -25,9 +25,9 @@ cy.appEval('Delayed::Worker.new.work_off')
 ```
 
 The list lives in one server process, so the test server must run as a single Puma process.
-`rails server`, which the gem's managed server runs, starts one unless the environment sets
-`WEB_CONCURRENCY` or `config/puma.rb` calls `workers`. Start the test server with
-`WEB_CONCURRENCY=0`, and keep any `workers` call out of the test environment.
+`rails server`, which the gem's managed server runs, starts one unless `WEB_CONCURRENCY` or a
+`workers` line in `config/puma.rb` asks for more. Start the test server with `WEB_CONCURRENCY=0`,
+and make sure any `workers` line gives 0 in test.
 
 ## Cypress
 
@@ -76,7 +76,7 @@ holding test data.
 The list is shared by every test that talks to the server. When tests run in parallel against one
 server, such as Playwright's default workers, several browser projects or CI shards, one test's
 `clear` removes another's mail. Run the tests that read mail one at a time per server: set
-`workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server.
+`workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server and job queue.
 
 If the delivery method is not `:test`, the command fails with a message that says so.
 
@@ -87,8 +87,8 @@ To add them to an existing install, upgrade the gem, then copy from its template
 
 1. `e2e/app_commands/emails.rb` into your `app_commands` folder.
 2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`. It expects `cy.app`
-   to yield the command's result: if yours yields the HTTP response, make it yield
-   `response.body[0]`, as the generated `appCommands` and `app` do. For Playwright, the
+   to yield the command's result; if yours yields the HTTP response instead, end the copied
+   command with `.then((response) => response.body[0])`. For Playwright, the
    `appEmails` function from `playwright/support/on-rails.js`, exported the way your helper exports
    the others. If a failed command does not show the reason Rails gives, make your `appCommands`
    report it; the generated `if (!response.ok()) { ... }` block shows how.
