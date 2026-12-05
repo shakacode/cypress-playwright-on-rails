@@ -12,6 +12,7 @@ the `:test` method in the server the tests talk to:
 ```ruby
 # config/environments/test.rb, or wherever the test server's environment is configured
 config.action_mailer.delivery_method = :test
+# The host and port the test server listens on, so links in the mail open it.
 config.action_mailer.default_url_options = { host: 'localhost', port: 5017 }
 ```
 
@@ -23,7 +24,8 @@ test before reading mail, for example with Delayed Job:
 cy.appEval('Delayed::Worker.new.work_off')
 ```
 
-The list lives in one server process, so Puma must run in single mode, without `workers`.
+The list lives in one server process, so Puma must run in single mode: set `workers 0` in the test
+server's Puma config, since Puma otherwise starts one worker per `WEB_CONCURRENCY`.
 
 ## Cypress
 
@@ -78,15 +80,11 @@ If the delivery method is not `:test`, the command fails with a message that say
 
 ## Apps installed before `appEmails`
 
-To add them to an existing install, upgrade the gem, then copy:
+To add them to an existing install, upgrade the gem, then copy from its templates, in
+`$(bundle info --path cypress-on-rails)/lib/generators/cypress_on_rails/templates/spec`:
 
-1. [`emails.rb`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/e2e/app_commands/emails.rb) into
-   your `app_commands` folder.
-2. The `appEmails` command from the generated Cypress
-   [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/cypress/support/on-rails.js),
-   or the `appEmails` function from the Playwright
-   [`support/on-rails.js`](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/lib/generators/cypress_on_rails/templates/spec/playwright/support/on-rails.js)
-   along with its entry in the `export { ... }` list. For Playwright, also update your
-   `appCommands` so a failed command reports the reason Rails gives: replace its
-   `expect(response.ok()).toBeTruthy()` with the `if (!response.ok()) { ... }` block from the
-   generated file. Keep your own request URL, such as an `api_prefix` path.
+1. `e2e/app_commands/emails.rb` into your `app_commands` folder.
+2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`. For Playwright, the
+   `appEmails` function from `playwright/support/on-rails.js`, exported the way your helper exports
+   the others. If your `appCommands` hides why a command failed, also take its
+   `if (!response.ok()) { ... }` block, keeping your own request URL, such as an `api_prefix` path.

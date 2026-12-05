@@ -35,12 +35,12 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform emails' do
 
   it 'returns the sent mail, oldest first, with its HTML and text parts' do
     deliveries << mail(subject: 'First', html: '<p>Hi</p>', text: 'Hi')
-    deliveries << mail(subject: 'Second', to: ['other@example.com'], cc: ['cc@example.com'])
+    deliveries << mail(subject: 'Second', to: ['other@example.com'], cc: ['cc@example.com'], bcc: ['bcc@example.com'])
 
     expect(run).to eq(
       [{ 'to' => ['user@example.com'], 'cc' => [], 'bcc' => [], 'from' => ['app@example.com'],
          'subject' => 'First', 'html' => '<p>Hi</p>', 'text' => 'Hi' },
-       { 'to' => ['other@example.com'], 'cc' => ['cc@example.com'], 'bcc' => [], 'from' => ['app@example.com'],
+       { 'to' => ['other@example.com'], 'cc' => ['cc@example.com'], 'bcc' => ['bcc@example.com'], 'from' => ['app@example.com'],
          'subject' => 'Second', 'html' => nil, 'text' => 'Hello' }]
     )
     expect(deliveries.size).to eq(2)
