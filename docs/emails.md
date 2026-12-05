@@ -25,9 +25,10 @@ cy.appEval('Delayed::Worker.new.work_off')
 ```
 
 The list lives in one server process, so the test server must run as a single Puma process.
-`rails server`, which the gem's managed server runs, starts one unless `WEB_CONCURRENCY` or a
-`workers` line in `config/puma.rb` asks for more. Start the test server with `WEB_CONCURRENCY=0`,
-and make sure any `workers` line gives 0 in test.
+`rails server`, which the gem's managed server runs, loads `config/puma/test.rb` in test when it
+exists, otherwise `config/puma.rb`, and starts one process unless that file's `workers` line or
+`WEB_CONCURRENCY` asks for more. Start the test server with `WEB_CONCURRENCY=0`, and make sure any
+`workers` line in the file it loads gives 0.
 
 ## Cypress
 
@@ -76,19 +77,29 @@ holding test data.
 The list is shared by every test that talks to the server. When tests run in parallel against one
 server, such as Playwright's default workers, several browser projects or CI shards, one test's
 `clear` removes another's mail. Run the tests that read mail one at a time per server: set
-`workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server and job queue.
+`workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server, and
+its own job queue if jobs go through a shared one.
 
 If the delivery method is not `:test`, the command fails with a message that says so.
 
 ## Apps installed before `appEmails`
 
-To add them to an existing install, upgrade the gem, then copy from its templates, in
-`$(bundle info --path cypress-on-rails)/lib/generators/cypress_on_rails/templates/spec`:
+Upgrade the gem, copy `e2e/app_commands/emails.rb` from its templates, in
+`$(bundle info --path cypress-on-rails)/lib/generators/cypress_on_rails/templates/spec`, into your
+`app_commands` folder, and add the helper beside your others:
 
-1. `e2e/app_commands/emails.rb` into your `app_commands` folder.
-2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`. It expects `cy.app`
-   to yield the command's result; if yours yields the HTTP response instead, end the copied
-   command with `.then((response) => response.body[0])`. For Playwright, the
-   `appEmails` function from `playwright/support/on-rails.js`, exported the way your helper exports
-   the others. If a failed command does not show the reason Rails gives, make your `appCommands`
-   report it; the generated `if (!response.ok()) { ... }` block shows how.
+```js
+// Cypress, cypress/support/on-rails.js
+Cypress.Commands.add('appEmails', (options) => cy.app('emails', options))
+
+// Playwright, playwright/support/on-rails.js; export it like your other helpers
+const appEmails = (options) => app('emails', options)
+```
+
+`appEmails()` must yield the list of emails, the command's result. Two older helper shapes need a
+change:
+
+- A Cypress `cy.app` that yields the HTTP response: add `.then((response) => response.body[0])`
+  to `appEmails` only, so other callers keep the response.
+- A Playwright `appCommands` generated before 1.21 returns `response.body` without calling it,
+  so `app` returns `undefined` for every command. Make it return `await response.json()`.
