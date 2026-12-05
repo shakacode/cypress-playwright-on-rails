@@ -34,7 +34,8 @@ echo '-- start rails server'
 # make sure the server is not running
 (kill -9 `cat ../server.pid` || true )
 
-bundle exec ./bin/rails server -p 5017 -e test -P ../server.pid &
+# One Puma process, even if the shell sets WEB_CONCURRENCY: sent mail lives in that process.
+WEB_CONCURRENCY=0 bundle exec ./bin/rails server -p 5017 -e test -P ../server.pid &
 sleep 2 # give rails a chance to start up correctly
 
 echo '-- cypress run'

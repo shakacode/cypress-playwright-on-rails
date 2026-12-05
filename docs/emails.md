@@ -12,8 +12,9 @@ the `:test` method in the server the tests talk to:
 ```ruby
 # config/environments/test.rb, or wherever the test server's environment is configured
 config.action_mailer.delivery_method = :test
-# The host and port the test server listens on, so links in the mail open it.
-config.action_mailer.default_url_options = { host: 'localhost', port: 5017 }
+# Links in the mail need the test server's port. The gem's managed server picks a free port
+# unless CYPRESS_RAILS_PORT sets one, so set it and use it here too.
+config.action_mailer.default_url_options = { host: 'localhost', port: ENV.fetch('CYPRESS_RAILS_PORT', 5017) }
 ```
 
 The mail must also be sent from that server's own process. `deliver_now` is. For `deliver_later`,
@@ -24,8 +25,9 @@ test before reading mail, for example with Delayed Job:
 cy.appEval('Delayed::Worker.new.work_off')
 ```
 
-The list lives in one server process, so Puma must run in single mode: set `workers 0` in the test
-server's Puma config, since Puma otherwise starts one worker per `WEB_CONCURRENCY`.
+The list lives in one server process, so the test server must run as a single Puma process. The
+[dedicated Puma config](./STREAMING_AND_MULTI_PROCESS_APPS.md#an-explicit-rails--renderer-recipe)
+for tests does that without touching the one production uses.
 
 ## Cypress
 
@@ -72,9 +74,10 @@ Like every app command's reply, the mail, bodies included, can end up in the tes
 log and in a Playwright trace (the generated config records one on a retried test). Treat both as
 holding test data.
 
-The list is shared by every test that talks to the server. When tests run in parallel, such as
-Playwright's default workers or several browser projects, one test's `clear` removes another's
-mail. Run the tests that read mail with one worker: set `workers: 1` in `playwright.config.js`.
+The list is shared by every test that talks to the server. When tests run in parallel against one
+server, such as Playwright's default workers, several browser projects or CI shards, one test's
+`clear` removes another's mail. Run the tests that read mail one at a time per server: set
+`workers: 1` in `playwright.config.js`, and give each concurrent CI shard its own Rails server.
 
 If the delivery method is not `:test`, the command fails with a message that says so.
 
@@ -86,5 +89,5 @@ To add them to an existing install, upgrade the gem, then copy from its template
 1. `e2e/app_commands/emails.rb` into your `app_commands` folder.
 2. For Cypress, the `appEmails` command from `cypress/support/on-rails.js`. For Playwright, the
    `appEmails` function from `playwright/support/on-rails.js`, exported the way your helper exports
-   the others. If your `appCommands` hides why a command failed, also take its
-   `if (!response.ok()) { ... }` block, keeping your own request URL, such as an `api_prefix` path.
+   the others. If a failed command does not show the reason Rails gives, make your `appCommands`
+   report it; the generated `if (!response.ok()) { ... }` block shows how.
