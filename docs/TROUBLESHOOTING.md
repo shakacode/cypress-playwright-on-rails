@@ -132,26 +132,7 @@ test('create data', async ({ page }) => {
 
 **Problem:** Running in development mode has different configuration than test mode.
 
-**Solution 1: Configure test environment with file watching**
-```ruby
-# config/environments/test.rb
-if ENV['CYPRESS'].present?
-  # Enable file watching in test environment for Cypress
-  config.file_watcher = ActiveSupport::FileUpdateChecker
-  config.cache_classes = false
-  config.reload_classes_only_on_change = true
-end
-```
-
-**Solution 2: Use custom environment**
-```bash
-# Create config/environments/cypress.rb based on test.rb
-cp config/environments/test.rb config/environments/cypress.rb
-
-# Modify cypress.rb to enable reloading
-# Run with:
-RAILS_ENV=cypress CYPRESS=1 bin/rails server
-```
+**Solution:** Run against the test environment with reloading turned on for end-to-end runs only. See [Environments and Code Reloading](ENVIRONMENTS.md).
 
 ### Headless Mode Configuration (#118)
 
