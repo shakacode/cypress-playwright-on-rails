@@ -16,20 +16,22 @@ Use this when your tests need test-only settings, such as API keys, storage
 buckets, or emulators, and you still want your edits to show up while the tests
 are open.
 
-1. Turn on reloading for end-to-end runs only. In `config/environments/test.rb`,
-   replace the existing reloading line:
+1. Turn on reloading for end-to-end runs only, in `config/environments/test.rb`:
 
    ```ruby
-   # Rails 7.1 and later: replaces config.enable_reloading = false
+   # Rails 7.1 and later: replace config.enable_reloading = false with
    config.enable_reloading = ENV["CYPRESS"].present?
 
-   # Rails 7.0 and earlier: replaces config.cache_classes = true
-   config.cache_classes = ENV["CYPRESS"].blank?
+   # Rails 7.0 and earlier: add at the end of the configure block
+   if ENV["CYPRESS"].present?
+     config.cache_classes = false
+     config.action_view.cache_template_loading = false
+   end
    ```
 
    The rake tasks set `CYPRESS=1` on the server they start, so your RSpec and
-   Minitest runs keep reloading off. Don't export `CYPRESS=1` in your shell, or
-   they will reload too.
+   Minitest runs keep their current settings. Don't export `CYPRESS=1` in your
+   shell, or they will reload too.
 
 2. Start the tests in the test environment:
 
@@ -70,5 +72,5 @@ suite's.
   suite is using. Resets happen before each test, so rows remain after a run;
   if your suite expects an empty database, run `bin/rails db:test:prepare` first.
 - For gems that only your end-to-end tests need, you can add a separate
-  environment, such as `config/environments/e2e.rb`, and run
-  `RAILS_ENV=e2e bin/rails cypress:run`.
+  environment: copy `test.rb` to `config/environments/e2e.rb`, add an `e2e`
+  entry to `database.yml`, and run `RAILS_ENV=e2e bin/rails cypress:run`.
