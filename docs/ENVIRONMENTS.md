@@ -16,13 +16,11 @@ Use this when your tests need test-only settings, such as API keys, storage
 buckets, or emulators, and you still want your edits to show up while the tests
 are open.
 
-1. Turn on reloading for end-to-end runs only, in `config/environments/test.rb`:
+1. Turn on reloading for end-to-end runs only. Add this at the end of the
+   `configure` block in `config/environments/test.rb`, so it overrides the
+   lines above it on any Rails version:
 
    ```ruby
-   # Rails 7.1 and later: replace config.enable_reloading = false with
-   config.enable_reloading = ENV["CYPRESS"].present?
-
-   # Rails 7.0 and earlier: add at the end of the configure block
    if ENV["CYPRESS"].present?
      config.cache_classes = false
      config.action_view.cache_template_loading = false
