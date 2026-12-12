@@ -63,12 +63,9 @@ Then start the server with `CYPRESS=1 bin/rails server -p 5017`. The trade-off
 is that your tests run with development settings, which can differ from your test
 suite's.
 
-## Notes
+## Sharing the test database
 
-- Your end-to-end tests now share the test database with RSpec or Minitest.
-  Don't run both at once, because each state reset deletes the rows the other
-  suite is using. Resets happen before each test, so rows remain after a run;
-  if your suite expects an empty database, run `bin/rails db:test:prepare` first.
-- For gems that only your end-to-end tests need, you can add a separate
-  environment: copy `test.rb` to `config/environments/e2e.rb`, add an `e2e`
-  entry to `database.yml`, and run `RAILS_ENV=e2e bin/rails cypress:run`.
+Your end-to-end tests now share the test database with RSpec or Minitest.
+Don't run both at once, because each state reset deletes the rows the other
+suite is using. Resets happen before each test, so rows remain after a run;
+if your suite expects an empty database, run `bin/rails db:test:prepare` first.
