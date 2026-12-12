@@ -67,6 +67,6 @@ suite's.
 
 Your end-to-end tests now share the test database with RSpec or Minitest.
 Don't run both at once, because each state reset deletes the rows the other
-suite is using. A reset runs only where your specs call `cy.app('clean')` or
-`app('clean')`, usually in a `beforeEach`, so rows remain after a run; if your
-suite expects an empty database, run `bin/rails db:test:prepare` first.
+suite is using. A reset runs when your specs ask for one, such as
+`cy.app('clean')` in a `beforeEach`, so rows remain after a run; if your suite
+expects an empty database, run `bin/rails db:test:prepare` first.
