@@ -67,7 +67,12 @@ module CypressOnRails
 
       if missing_command.nil?
         begin
-          results = commands.map { |command| @command_executor.perform(command.file_path, command.options) }
+          results = commands.map do |command|
+            # Only the built-in executor gets the request: a custom one keeps the two-argument perform.
+            args = [command.file_path, command.options]
+            args << req if @command_executor.equal?(CommandExecutor)
+            @command_executor.perform(*args)
+          end
 
           begin
             output = results.to_json
