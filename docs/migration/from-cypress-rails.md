@@ -37,7 +37,7 @@ c.transactional_server = false
 ```
 
 - `install_folder` is the folder that contains your Cypress config. The task runs `yarn cypress` if Yarn is installed, or `npx cypress` if not, so check that it works from the Rails root.
-- `use_middleware` keeps the reset endpoint out of development, where one request would empty your database.
+- `use_middleware` keeps the reset endpoint out of development, where one request would empty your database. Keep the test server on `localhost` too, because anyone who can reach it can reset it.
 - `transactional_server` is off because its transaction [doesn't cover the Rails server](#resets).
 
 ### 4. Move your hooks
@@ -104,7 +104,12 @@ If you run tests in parallel, give each worker its own database and Rails cache.
 | `CYPRESS_RAILS_CYPRESS_OPTS` | No equivalent. Use your Cypress config where you can. |
 | `CYPRESS_RAILS_BASE_PATH` | No equivalent. |
 
-If you need a base path or options such as `--spec`, start the Rails server yourself and run Cypress directly. The server hooks don't run that way.
+If you need a base path or options such as `--spec`, start the server and Cypress yourself, in two terminals. Resets still work, but only the `after_state_reset` hook runs.
+
+```sh
+RAILS_ENV=test bin/rails server -p 5017
+npx cypress run --config baseUrl=http://localhost:5017 --spec cypress/e2e/posts.cy.js
+```
 
 ## Run Ruby from your tests
 
@@ -114,4 +119,4 @@ To use [`cy.appFactories`](../factory-bot.md), [`cy.appScenario`](../scenarios.m
 2. Move `cypress/support/on-rails.js` from there to your own `cypress/support/`.
 3. Add `import './on-rails'` to your Cypress support file.
 
-These commands can run any Ruby code, so don't expose the test server to a network. To require a token, see the [security model](https://github.com/shakacode/cypress-playwright-on-rails#security-model). Once a token is set, use `cy.appResetState()` to reset, because a plain `cy.request` gets a 403.
+These commands can run any Ruby code. To require a token, see the [security model](https://github.com/shakacode/cypress-playwright-on-rails#security-model). Once a token is set, use `cy.appResetState()` to reset, because a plain `cy.request` gets a 403.
