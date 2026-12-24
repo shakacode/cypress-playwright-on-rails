@@ -77,7 +77,7 @@ RAILS_ENV=test bin/rails db:test:prepare
 RAILS_ENV=test bundle exec rake cypress:run
 ```
 
-Run both commands each time. The first one empties the test database, because what the last run wrote is still there. cypress-rails undid that for you.
+Run both commands each time. The first one rebuilds the test database from your schema file, because what the last run wrote is still there. cypress-rails undid that for you.
 
 To open the Cypress app or run a single spec, use `cypress:open` instead of `cypress:run`.
 
