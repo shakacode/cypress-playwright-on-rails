@@ -48,12 +48,26 @@ module LogInCommandFakes
     # A before_logout hook that raises once a user has been set.
     attr_accessor :raise_before_logout_after_set_user
 
+    # A before_logout hook, called with the user Warden has loaded for the scope.
+    attr_accessor :before_logout
+
     def initialize
       @session = {}
+      @users = {}
+    end
+
+    alias raw_session session
+
+    # Loads the user from the session, which logout does not do.
+    def user(scope:, run_callbacks:)
+      raise ArgumentError, 'log_in must not run fetch hooks' if run_callbacks
+
+      @users[scope] ||= session[scope]
     end
 
     def set_user(user, options)
       @user_set = true
+      @users[options[:scope]] = user
       session[options[:scope]] = user unless skip_session
       throw(:warden, throw_after_set_user) if throw_after_set_user
       raise raise_after_set_user if raise_after_set_user
@@ -64,8 +78,10 @@ module LogInCommandFakes
     def logout(scope)
       raise raise_before_logout_after_set_user if raise_before_logout_after_set_user && @user_set
 
+      user = @users.delete(scope)
+      before_logout&.call(user)
       session.delete(scope)
-      session.delete("#{scope}.data")
+      session.delete("warden.user.#{scope}.session")
     end
 
     def session_serializer

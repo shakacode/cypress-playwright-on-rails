@@ -9,3 +9,6 @@ end
 Warden::Manager.after_set_user(only: :authentication) do |user, _auth, _opts|
   throw(:warden, message: :refused_for_test) if user.email == 'refused@example.com'
 end
+
+# Needs a user, as many apps' logout hooks do, so the forceLogin specs fail if it runs with nobody signed in.
+Warden::Manager.before_logout { |user, _auth, _opts| user.email }

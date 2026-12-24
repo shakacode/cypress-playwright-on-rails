@@ -47,8 +47,13 @@ raise ArgumentError, "log_in: no #{model.name} with #{finder.inspect}" unless us
 
 scope ||= Devise::Mapping.find_scope!(user)
 
-# Start signed out, so nothing an earlier user left in the session carries over.
-warden.logout(scope)
+# Start signed out, so nothing an earlier user left in the session carries over. Like Devise's sign_out, load that
+# user first so logout hooks receive them. With no user, skip the hooks, which may expect one.
+if warden.user(scope: scope, run_callbacks: false)
+  warden.logout(scope)
+else
+  warden.raw_session&.delete("warden.user.#{scope}.session")
+end
 begin
   # Hooks refuse a sign-in (unconfirmed, locked) by throwing :warden.
   result = catch(:warden) do

@@ -98,8 +98,24 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform' do
   end
 
   it 'starts from a signed-out scope, dropping what an earlier user left in the session' do
-    warden.session.merge!(user: User.new(id: 3, email: 'earlier@example.com'), 'user.data' => 'stale')
+    warden.session.merge!(user: User.new(id: 3, email: 'earlier@example.com'), 'warden.user.user.session' => 'stale')
     run({ 'email' => 'user@example.com' })
+    expect(warden.session).to eq(user: User.find_by(id: 1))
+  end
+
+  it 'gives logout hooks the earlier user' do
+    earlier = User.new(id: 3, email: 'earlier@example.com')
+    warden.session[:user] = earlier
+    logged_out = []
+    warden.before_logout = ->(user) { logged_out << user }
+    run({ 'email' => 'user@example.com' })
+    expect(logged_out).to eq([earlier])
+  end
+
+  it 'runs no logout hooks, but drops stale session data, when nobody is signed in' do
+    warden.session['warden.user.user.session'] = 'stale'
+    warden.before_logout = :email.to_proc
+    expect(run({ 'email' => 'user@example.com' })).to eq('id' => 1, 'scope' => 'user')
     expect(warden.session).to eq(user: User.find_by(id: 1))
   end
 
