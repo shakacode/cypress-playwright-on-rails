@@ -72,12 +72,14 @@ c.after_state_reset = load_fixtures
 
 ### 5. Run your tests
 
+cypress-rails undid what each run wrote. Here it stays in the test database, so empty the database before every run. If you keep your schema file up to date, as Rails does by default, run both of these each time:
+
 ```sh
 RAILS_ENV=test bin/rails db:test:prepare
 RAILS_ENV=test bundle exec rake cypress:run
 ```
 
-Run both commands each time. The first one rebuilds the test database from your schema file, because what the last run wrote is still there. cypress-rails undid that for you.
+Without a schema file, replace the first command with your usual way of emptying the test database. If your database config checks `ENV['CYPRESS']`, put `CYPRESS=1` in front of both commands so they use the same database.
 
 To open the Cypress app or run a single spec, use `cypress:open` instead of `cypress:run`.
 
