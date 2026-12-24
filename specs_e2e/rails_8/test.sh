@@ -21,6 +21,7 @@ bundle exec ./bin/rails db:create db:migrate
 echo '-- cypress install'
 bundle exec ./bin/rails g cypress_on_rails:install --install_folder=test --framework cypress --install_with=npm --force
 rm -vf test/cypress/e2e/rails_examples/using_vcr.cy.js
+cp -fv e2e_specs/cypress/force_login.cy.js test/cypress/e2e/
 cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/
 
 echo '-- transactional server smoke test (Puma with more than one thread)'
@@ -53,6 +54,7 @@ echo '-- playwright install'
 cd ..
 bundle exec ./bin/rails g cypress_on_rails:install --install_folder=test --framework playwright --install_with=npm --force
 rm -vf test/playwright/e2e/rails_examples/using_vcr.cy.js
+cp -fv e2e_specs/playwright/force_login.spec.js test/playwright/e2e/
 cp -fv e2e_specs/playwright/app_emails.spec.js test/playwright/e2e/
 
 echo '-- playwright run'
@@ -60,7 +62,8 @@ cd test
 cp -fv ../../playwright.config.js .
 npx playwright install-deps
 npx playwright install
-# One worker: the specs share one server, its database and its sent-mail list.
+# One worker: the specs share one server, its database and its sent-mail list, and another worker's clean would delete
+# the rows force_login.spec.js creates.
 npx playwright test test/playwright --workers=1
 # npx playwright show-report
 
