@@ -104,10 +104,10 @@ If you run tests in parallel, give each worker its own database and Rails cache.
 | `CYPRESS_RAILS_CYPRESS_OPTS` | No equivalent. Use your Cypress config where you can. |
 | `CYPRESS_RAILS_BASE_PATH` | No equivalent. |
 
-If you need a base path or options such as `--spec`, start the server and Cypress yourself, in two terminals. Resets still work, but only the `after_state_reset` hook runs.
+To pass options such as `--spec`, start the server and Cypress yourself, in two terminals. Resets still work, but only the `after_state_reset` hook runs.
 
 ```sh
-RAILS_ENV=test bin/rails server -p 5017
+RAILS_ENV=test bin/rails server -b localhost -p 5017
 npx cypress run --config baseUrl=http://localhost:5017 --spec cypress/e2e/posts.cy.js
 ```
 
