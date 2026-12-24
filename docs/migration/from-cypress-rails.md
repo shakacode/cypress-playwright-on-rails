@@ -58,7 +58,7 @@ Each hook holds one lambda, so combine the code if you registered a hook more th
 
 With the settings above, the hooks run at the same points as before, except `after_transaction_start`, which doesn't run.
 
-If your hooks load data, load it both before the server starts and after each reset, because a reset deletes it. For example, with fixtures:
+If your tests expect data to be there from the start, load it both before the server starts and after each reset, even if you loaded it outside the hooks until now. Step 5 and every reset empty the database. For example, with fixtures:
 
 ```ruby
 load_fixtures = lambda do
@@ -79,7 +79,7 @@ CYPRESS=1 RAILS_ENV=test bin/rails db:test:prepare
 CYPRESS=1 RAILS_ENV=test bundle exec rake cypress:run
 ```
 
-Without a schema file, replace the first command with your usual way of emptying the test database. The Rails server always gets `CYPRESS=1`, so keep it on both commands in case your database config checks it.
+The first command empties every test database your app has. If that's too much, or you have no schema file, use your usual way of emptying the test database instead. The Rails server always gets `CYPRESS=1`, so keep it on both commands in case your database config checks it.
 
 To open the Cypress app or run a single spec, use `cypress:open` instead of `cypress:run`.
 
