@@ -188,12 +188,11 @@ class TransactionalClean
     teardown_fixtures
   end
 end
-
-# Use with new rake tasks:
-CypressOnRails.configure do |c|
-  c.transactional_server = true  # Enables automatic rollback
-end
 ```
+
+The rake task's `transactional_server` setting only wraps work in the rake
+process. To clear writes made by the spawned Rails server, use an
+[explicit reset](./migration/from-cypress-on-rails.md#what-a-reset-does) between tests.
 
 ## Authentication and Security
 

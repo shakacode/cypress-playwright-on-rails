@@ -10,6 +10,8 @@
 > installed as `cypress-on-rails`; the staged `e2e_on_rails` gem flip comes
 > later.
 
+[Migrating from cypress-rails](docs/migration/from-cypress-on-rails.md)
+
 ----
 
 This project is sponsored by the software consulting firm [ShakaCode](https://www.shakacode.com), creator of the [React on Rails Gem](https://github.com/shakacode/react_on_rails). 
@@ -739,9 +741,9 @@ CypressOnRails.configure do |c|
     puts "Server is ready for testing!"
   }
   
-  # Run code after database transaction begins (transactional mode only)
+  # Runs once in the rake process when its transaction begins
   c.after_transaction_start = -> {
-    # Load seed data that should be rolled back after tests
+    puts "Rake transaction started"
   }
   
   # Run code after application state is reset
@@ -757,10 +759,14 @@ CypressOnRails.configure do |c|
   # Configure server settings
   c.server_host = 'localhost'  # or use ENV['CYPRESS_RAILS_HOST']
   c.server_port = 3001         # or use ENV['CYPRESS_RAILS_PORT']
-  c.transactional_server = true  # Enable automatic transaction rollback
+  c.transactional_server = true  # Rolls back only the rake process's transaction
   c.server_shutdown_timeout = 10 # or use ENV['CYPRESS_RAILS_SHUTDOWN_TIMEOUT']
 end
 ```
+
+Rails runs in a separate process. Use an explicit reset between tests to clear
+server writes. See [reset behavior](docs/migration/from-cypress-on-rails.md#what-a-reset-does)
+and the [cypress-rails settings map](docs/migration/from-cypress-on-rails.md#settings-map).
 
 ### `server_shutdown_timeout`
 
