@@ -24,7 +24,7 @@ Then run `bundle install`. Version 2.0 will rename the gem to `e2e_on_rails`, an
 bin/rails g cypress_on_rails:install --install_with=skip --install_folder=tmp/cypress_on_rails
 ```
 
-This creates `config/initializers/cypress_on_rails.rb` and keeps the Cypress version you already have. It also puts a sample Cypress project in `tmp/cypress_on_rails/`. You only need that if you want to [run Ruby from your tests](#run-ruby-from-your-tests).
+This creates `config/initializers/cypress_on_rails.rb` and keeps the Cypress version you already have. It also puts a sample Cypress project in `tmp/cypress_on_rails/`. Delete that folder, unless you want to [run Ruby from your tests](#run-ruby-from-your-tests).
 
 ### 3. Point it at your suite
 
@@ -61,16 +61,24 @@ With the settings above, the hooks run at the same points as before, except `aft
 Move code that loads data into `after_state_reset`, because the first reset deletes anything loaded earlier. For example, to reload fixtures:
 
 ```ruby
-load_fixtures = lambda do
+c.after_state_reset = lambda do
   require 'active_record/fixtures'
   ActiveRecord::FixtureSet.reset_cache # otherwise Rails skips fixtures it has already loaded
   ActiveRecord::FixtureSet.create_fixtures(Rails.root.join('test/fixtures').to_s, %w[users posts])
 end
-c.after_state_reset = load_fixtures
-c.before_server_start = load_fixtures # only if a test needs them before the first reset
 ```
 
-### 5. Run your tests
+### 5. Reset before every test
+
+cypress-rails undoes everything when a run ends. Here, what the last test wrote is still there for the next run. If your suite doesn't already reset before every test, add this to your Cypress support file:
+
+```js
+beforeEach(() => {
+  cy.request('/cypress_rails_reset_state')
+})
+```
+
+### 6. Run your tests
 
 ```sh
 RAILS_ENV=test bin/rails db:prepare
@@ -104,11 +112,11 @@ If you run tests in parallel, give each worker its own database and Rails cache.
 | `CYPRESS_RAILS_CYPRESS_OPTS` | No equivalent. Use your Cypress config where you can. |
 | `CYPRESS_RAILS_BASE_PATH` | No equivalent. |
 
-To pass options such as `--spec`, start the server and Cypress yourself, in two terminals. Resets still work, but only the `after_state_reset` hook runs.
+To pass options such as `--spec`, start the server and Cypress yourself, in two terminals. Point `--project` at the folder that contains your Cypress config. Resets still work, but only the `after_state_reset` hook runs.
 
 ```sh
 RAILS_ENV=test bin/rails server -b localhost -p 5017
-npx cypress run --config baseUrl=http://localhost:5017 --spec cypress/e2e/posts.cy.js
+npx cypress run --project . --config baseUrl=http://localhost:5017 --spec cypress/e2e/posts.cy.js
 ```
 
 ## Run Ruby from your tests
@@ -118,5 +126,6 @@ To use [`cy.appFactories`](../factory-bot.md), [`cy.appScenario`](../scenarios.m
 1. From `tmp/cypress_on_rails/`, move `app_commands/` and `e2e_helper.rb` to the folder you set as `install_folder`.
 2. Move `cypress/support/on-rails.js` from there to your own `cypress/support/`.
 3. Add `import './on-rails'` to your Cypress support file.
+4. Delete `tmp/cypress_on_rails/`.
 
 These commands can run any Ruby code. To require a token, see the [security model](https://github.com/shakacode/cypress-playwright-on-rails#security-model). Once a token is set, use `cy.appResetState()` to reset, because a plain `cy.request` gets a 403.
