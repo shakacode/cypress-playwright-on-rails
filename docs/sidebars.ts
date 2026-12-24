@@ -32,7 +32,7 @@ const sidebars: SidebarsConfig = {
     {
       type: 'category',
       label: 'Migration',
-      items: ['migration/from-cypress-on-rails'],
+      items: ['migration/from-cypress-rails'],
     },
   ],
 };

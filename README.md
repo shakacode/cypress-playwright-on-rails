@@ -10,7 +10,7 @@
 > installed as `cypress-on-rails`; the staged `e2e_on_rails` gem flip comes
 > later.
 
-[Migrating from cypress-rails](docs/migration/from-cypress-on-rails.md)
+[Migrating from cypress-rails](docs/migration/from-cypress-rails.md)
 
 ----
 
@@ -741,7 +741,7 @@ CypressOnRails.configure do |c|
     puts "Server is ready for testing!"
   }
   
-  # Runs once in the rake process when its transaction begins
+  # Run code after the rake task's transaction begins (transactional mode only)
   c.after_transaction_start = -> {
     puts "Rake transaction started"
   }
@@ -759,14 +759,14 @@ CypressOnRails.configure do |c|
   # Configure server settings
   c.server_host = 'localhost'  # or use ENV['CYPRESS_RAILS_HOST']
   c.server_port = 3001         # or use ENV['CYPRESS_RAILS_PORT']
-  c.transactional_server = true  # Rolls back only the rake process's transaction
+  c.transactional_server = true  # Rolls back what the rake task writes, not what the server writes
   c.server_shutdown_timeout = 10 # or use ENV['CYPRESS_RAILS_SHUTDOWN_TIMEOUT']
 end
 ```
 
-Rails runs in a separate process. Use an explicit reset between tests to clear
-server writes. See [reset behavior](docs/migration/from-cypress-on-rails.md#what-a-reset-does)
-and the [cypress-rails settings map](docs/migration/from-cypress-on-rails.md#settings-map).
+The Rails server runs in its own process, so `transactional_server` doesn't undo what your app writes.
+Reset between tests instead, for example with `cy.appResetState()`. If you used cypress-rails, see
+[what works differently](docs/migration/from-cypress-rails.md#what-works-differently).
 
 ### `server_shutdown_timeout`
 

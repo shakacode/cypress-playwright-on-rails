@@ -190,9 +190,8 @@ class TransactionalClean
 end
 ```
 
-The rake task's `transactional_server` setting only wraps work in the rake
-process. To clear writes made by the spawned Rails server, use an
-[explicit reset](./migration/from-cypress-on-rails.md#what-a-reset-does) between tests.
+The `transactional_server` setting doesn't undo what your app writes, because the Rails server runs in its own
+process. [Reset between tests](./migration/from-cypress-rails.md#resets) instead.
 
 ## Authentication and Security
 
