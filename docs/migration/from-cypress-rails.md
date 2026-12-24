@@ -58,32 +58,26 @@ Each hook holds one lambda, so combine the code if you registered a hook more th
 
 With the settings above, the hooks run at the same points as before, except `after_transaction_start`, which doesn't run.
 
-Move code that loads data into `after_state_reset`, because the first reset deletes anything loaded earlier. For example, to reload fixtures:
+If your hooks load data, load it both before the server starts and after each reset, because a reset deletes it. For example, with fixtures:
 
 ```ruby
-c.after_state_reset = lambda do
+load_fixtures = lambda do
   require 'active_record/fixtures'
   ActiveRecord::FixtureSet.reset_cache # otherwise Rails skips fixtures it has already loaded
   ActiveRecord::FixtureSet.create_fixtures(Rails.root.join('test/fixtures').to_s, %w[users posts])
 end
+c.before_server_start = load_fixtures # for tests that run before the first reset
+c.after_state_reset = load_fixtures
 ```
 
-### 5. Start each run clean
-
-cypress-rails undoes everything when a run ends. Here, what the last test wrote is still there for the next run. Add this to the top of your Cypress support file, so it runs before any other setup:
-
-```js
-before(() => {
-  cy.request('/cypress_rails_reset_state')
-})
-```
-
-### 6. Run your tests
+### 5. Run your tests
 
 ```sh
-RAILS_ENV=test bin/rails db:prepare
+RAILS_ENV=test bin/rails db:test:prepare
 RAILS_ENV=test bundle exec rake cypress:run
 ```
+
+Run both commands each time. The first one empties the test database, because what the last run wrote is still there. cypress-rails undid that for you.
 
 To open the Cypress app or run a single spec, use `cypress:open` instead of `cypress:run`.
 
