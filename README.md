@@ -98,6 +98,7 @@ Has examples of setting up state with:
 * **[E2E on Rails Docs](https://e2eonrails.com)** - Canonical docs and landing page
 * **[Best Practices Guide](docs/BEST_PRACTICES.md)** - Recommended patterns and practices
 * **[Troubleshooting Guide](docs/TROUBLESHOOTING.md)** - Solutions to common issues
+* **[Environments and Code Reloading](docs/ENVIRONMENTS.md)** - Run against the test environment and still pick up code changes
 * **[Playwright Guide](docs/PLAYWRIGHT_GUIDE.md)** - Complete Playwright documentation
 * **[VCR Integration Guide](docs/VCR_GUIDE.md)** - HTTP recording and mocking
 * **[DX Improvements](docs/DX_IMPROVEMENTS.md)** - Recent improvements based on user feedback
@@ -195,7 +196,8 @@ Now you can create scenarios and commands that are plain Ruby files that get loa
 ### Update your database.yml
 
 When writing and running tests on your local computer, it's recommended to start your server in development mode so that changes you
-make are picked up without having to restart your local server.
+make are picked up without having to restart your local server. To run against the test environment and still pick up changes,
+see [Environments and Code Reloading](docs/ENVIRONMENTS.md).
 
 It's recommended you update your `database.yml` to check if the `CYPRESS` environment variable is set and switch it to the test database
 otherwise, cypress will keep clearing your development database.
@@ -548,6 +550,11 @@ A command file can read two local variables: `command_options`, the options the 
 
 For apps that use Devise, `cy.forceLogin({ email: 'someuser@mail.com' })` (Cypress) and `forceLogin`
 (Playwright) sign a user in; see [Signing in a user](docs/authentication.md).
+
+### Checking sent emails
+
+`cy.appEmails()` (Cypress) and `appEmails()` (Playwright) return the mail the app sent, so a test
+can check it and follow its links without a mail server. See [Checking sent emails](docs/emails.md).
 
 ### Example of using scenario with Playwright
 

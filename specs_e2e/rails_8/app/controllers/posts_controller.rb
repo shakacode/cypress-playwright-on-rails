@@ -24,6 +24,8 @@ class PostsController < ApplicationController
     @post = Post.new(post_params)
 
     if @post.save
+      # For the appEmails specs, which run in the test environment.
+      PostMailer.created(@post).deliver_now if Rails.env.test?
       redirect_to @post, notice: 'Post was successfully created.'
     else
       render :new

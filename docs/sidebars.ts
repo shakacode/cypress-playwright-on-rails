@@ -19,9 +19,11 @@ const sidebars: SidebarsConfig = {
       label: 'Guides',
       items: [
         'authentication',
+        'emails',
         'factory_bot_associations',
         'BEST_PRACTICES',
         'STREAMING_AND_MULTI_PROCESS_APPS',
+        'ENVIRONMENTS',
         'TROUBLESHOOTING',
         'VCR_GUIDE',
         'DX_IMPROVEMENTS',
