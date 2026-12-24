@@ -21,7 +21,7 @@ if defined?(CypressOnRails)
     # Server configuration for rake tasks (cypress:open, cypress:run, playwright:open, playwright:run)
     # c.server_host = 'localhost'  # or use ENV['CYPRESS_RAILS_HOST']
     # c.server_port = 3001         # or use ENV['CYPRESS_RAILS_PORT']
-    # c.transactional_server = true  # Rolls back after_transaction_start and before_server_stop writes, not your app's
+    # c.transactional_server = true  # Doesn't undo what your app writes; reset between tests for that
     # c.server_shutdown_timeout = 10 # Seconds to wait after TERM before KILL, or use ENV['CYPRESS_RAILS_SHUTDOWN_TIMEOUT']
 
     # Server lifecycle hooks for rake tasks

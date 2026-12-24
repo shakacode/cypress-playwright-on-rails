@@ -89,7 +89,7 @@ A reset empties the tables in your app's main database, with `DatabaseCleaner` i
 
 cypress-rails runs your app in the same process as its transaction, so it can roll back what your app writes. This gem starts Rails as a separate process, so `transactional_server` can't undo those writes. Reset between tests instead.
 
-If you run tests in parallel, give each worker its own database. Otherwise one worker's reset deletes another's data.
+If you run tests in parallel, give each worker its own database and Rails cache. Otherwise one worker's reset clears another's data.
 
 ### Settings
 
