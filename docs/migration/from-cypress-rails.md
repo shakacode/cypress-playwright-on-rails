@@ -70,7 +70,7 @@ end
 
 ### 5. Start each run clean
 
-cypress-rails undoes everything when a run ends. Here, what the last test wrote is still there for the next run. If your suite doesn't already reset before its first test, add this to your Cypress support file. It runs before each spec file's own setup:
+cypress-rails undoes everything when a run ends. Here, what the last test wrote is still there for the next run. Add this to the top of your Cypress support file, so it runs before any other setup:
 
 ```js
 before(() => {
@@ -85,7 +85,7 @@ RAILS_ENV=test bin/rails db:prepare
 RAILS_ENV=test bundle exec rake cypress:run
 ```
 
-Use `cypress:open` instead of `cypress:run` for the Cypress app.
+To open the Cypress app or run a single spec, use `cypress:open` instead of `cypress:run`.
 
 If the task times out waiting for the server, your home page may be returning an error. Set `c.server_readiness_path` to a page that loads.
 
@@ -111,13 +111,6 @@ If you run tests in parallel, give each worker its own database and Rails cache.
 | `CYPRESS_RAILS_SERVER_THREADS` | Set threads in `config/puma.rb`. |
 | `CYPRESS_RAILS_CYPRESS_OPTS` | No equivalent. Use your Cypress config where you can. |
 | `CYPRESS_RAILS_BASE_PATH` | No equivalent. |
-
-To pass options such as `--spec`, start the server and Cypress yourself, in two terminals. Point `--project` at the folder that contains your Cypress config. Resets still work, but only the `after_state_reset` hook runs.
-
-```sh
-CYPRESS=1 RAILS_ENV=test bin/rails server -b localhost -p 5017
-npx cypress run --project . --config baseUrl=http://localhost:5017 --spec cypress/e2e/posts.cy.js
-```
 
 ## Run Ruby from your tests
 
