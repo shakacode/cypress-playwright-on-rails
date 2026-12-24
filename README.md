@@ -759,7 +759,7 @@ CypressOnRails.configure do |c|
   # Configure server settings
   c.server_host = 'localhost'  # or use ENV['CYPRESS_RAILS_HOST']
   c.server_port = 3001         # or use ENV['CYPRESS_RAILS_PORT']
-  c.transactional_server = true  # Rolls back what the rake task writes, not what the server writes
+  c.transactional_server = true  # Rolls back after_transaction_start and before_server_stop writes, not your app's
   c.server_shutdown_timeout = 10 # or use ENV['CYPRESS_RAILS_SHUTDOWN_TIMEOUT']
 end
 ```

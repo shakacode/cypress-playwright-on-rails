@@ -21,12 +21,10 @@ Then run `bundle install`. Version 2.0 will rename the gem to `e2e_on_rails`, an
 ### 2. Generate the new initializer
 
 ```sh
-bin/rails g cypress_on_rails:install --install_with=skip
+bin/rails g cypress_on_rails:install --install_with=skip --install_folder=tmp/cypress_on_rails
 ```
 
-`--install_with=skip` keeps the Cypress version you already have.
-
-You need the new `config/initializers/cypress_on_rails.rb`. The generator also creates an `e2e/` folder with a second Cypress project. Delete it, unless you want to [run Ruby from your tests](#run-ruby-from-your-tests).
+This creates `config/initializers/cypress_on_rails.rb` and keeps the Cypress version you already have. It also puts a sample Cypress project in `tmp/cypress_on_rails/`. You only need that if you want to [run Ruby from your tests](#run-ruby-from-your-tests).
 
 ### 3. Point it at your suite
 
@@ -38,7 +36,7 @@ c.use_middleware = Rails.env.test?
 c.transactional_server = false
 ```
 
-- `install_folder` is the folder that contains your Cypress config. `yarn cypress` or `npx cypress` must also work from the Rails root.
+- `install_folder` is the folder that contains your Cypress config. The task runs `yarn cypress` if Yarn is installed, or `npx cypress` if not, so check that it works from the Rails root.
 - `use_middleware` keeps the reset endpoint out of development, where one request would empty your database.
 - `transactional_server` is off because its transaction [doesn't cover the Rails server](#resets).
 
@@ -58,7 +56,9 @@ c.after_state_reset = -> { Rails.application.load_seed }
 
 Each hook holds one lambda, so combine the code if you registered a hook more than once. `after_state_reset` runs in the Rails server and the other hooks run in the rake task, so they can't share variables.
 
-Move code that loads data into `after_state_reset`. The first reset deletes anything loaded in `before_server_start`, and `after_transaction_start` doesn't run with the settings above. For example, to reload fixtures:
+With the settings above, the hooks run at the same points as before, except `after_transaction_start`, which doesn't run.
+
+Move code that loads data into `after_state_reset`, because the first reset deletes anything loaded earlier. For example, to reload fixtures:
 
 ```ruby
 load_fixtures = lambda do
@@ -85,7 +85,7 @@ If the task times out waiting for the server, your home page may be returning an
 
 ### Resets
 
-A reset empties every table with `DatabaseCleaner` if you have it, or with `DELETE` if you don't. It then clears the Rails cache and runs `after_state_reset`.
+A reset empties the tables in your app's main database, with `DatabaseCleaner` if you have it. It then clears the Rails cache and runs `after_state_reset`. If your app uses other databases, clear them in that hook.
 
 cypress-rails runs your app in the same process as its transaction, so it can roll back what your app writes. This gem starts Rails as a separate process, so `transactional_server` can't undo those writes. Reset between tests instead.
 
@@ -110,8 +110,8 @@ If you need a base path or options such as `--spec`, start the Rails server your
 
 To use [`cy.appFactories`](../factory-bot.md), [`cy.appScenario`](../scenarios.md) and other [app commands](../app-commands.md):
 
-1. Move `e2e/app_commands/` and `e2e/e2e_helper.rb` to the folder you set as `install_folder`.
-2. Copy `e2e/cypress/support/on-rails.js` to `cypress/support/`.
+1. From `tmp/cypress_on_rails/`, move `app_commands/` and `e2e_helper.rb` to the folder you set as `install_folder`.
+2. Move `cypress/support/on-rails.js` from there to your own `cypress/support/`.
 3. Add `import './on-rails'` to your Cypress support file.
 
 These commands can run any Ruby code, so don't expose the test server to a network. To require a token, see the [security model](https://github.com/shakacode/cypress-playwright-on-rails#security-model). Once a token is set, use `cy.appResetState()` to reset, because a plain `cy.request` gets a 403.
