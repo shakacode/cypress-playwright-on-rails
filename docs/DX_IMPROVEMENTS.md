@@ -44,7 +44,7 @@ Based on analysis of user issues and feedback, here are the key improvements mad
 **Previous Pain Point:** Database cleaning issues and lack of transactional support.
 
 **Solution Implemented:**
-- ✅ Transactional test mode with automatic rollback
+- ✅ [State reset endpoint](./migration/from-cypress-rails.md#resets) for clearing test data
 - ✅ Smart database cleaning strategies
 - ✅ ApplicationRecord error handling
 - ✅ Rails transactional fixtures support
@@ -96,8 +96,8 @@ docs/
    ```
 
 2. **Switch from cypress-rails**
-   - Drop-in replacement with same commands
-   - Migration guide in CHANGELOG
+   - Same `cypress:open` and `cypress:run` commands
+   - Follow the [migration guide](./migration/from-cypress-rails.md)
 
 3. **Debug Failures Easily**
    - Comprehensive troubleshooting guide
