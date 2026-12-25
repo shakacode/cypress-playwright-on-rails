@@ -7,6 +7,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-24
+
 ### Added
 - **Sign in a user from a test**: New `cy.forceLogin` (Cypress) and `forceLogin` (Playwright) helpers sign a Devise user in by `email` or `id`, optionally in a `scope` or `model`. They replace a hand-written `forceLogin` from the earlier docs; see `docs/authentication.md`. [PR 282](https://github.com/shakacode/cypress-playwright-on-rails/pull/282) by [Seifeldin7](https://github.com/Seifeldin7).
 - App command files run by the built-in command executor can now read the `request` that sent them. [PR 282](https://github.com/shakacode/cypress-playwright-on-rails/pull/282) by [Seifeldin7](https://github.com/Seifeldin7).
@@ -14,6 +16,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - **Readable Playwright command errors**: The generated Playwright `appCommands` now fails with the reason Rails gives, such as an error the command raised, instead of a bare failed assertion. [PR 283](https://github.com/shakacode/cypress-playwright-on-rails/pull/283) by [Seifeldin7](https://github.com/Seifeldin7).
+
+### Fixed
+- **`transactional_server` comments in the generated initializer**: They no longer say the setting rolls back what your app writes, which it cannot do because Rails runs in a separate process. The seed-loading example moves from `after_transaction_start` to `after_state_reset`; make the same move if you copied the old one. [PR 286](https://github.com/shakacode/cypress-playwright-on-rails/pull/286) by [Seifeldin7](https://github.com/Seifeldin7).
 
 ## [1.21.0] - 2026-12-01
 
@@ -561,7 +566,8 @@ If migrating from the `cypress-rails` gem:
 [#201]: https://github.com/shakacode/cypress-playwright-on-rails/issues/201
 
 <!-- Version diff reference list -->
-[unreleased]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.21.0...master
+[unreleased]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.22.0...master
+[1.22.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.20.1...v1.21.0
 [1.20.1]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/shakacode/cypress-playwright-on-rails/compare/v1.19.0...v1.20.0
