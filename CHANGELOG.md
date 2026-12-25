@@ -17,9 +17,6 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Readable Playwright command errors**: The generated Playwright `appCommands` now fails with the reason Rails gives, such as an error the command raised, instead of a bare failed assertion. [PR 283](https://github.com/shakacode/cypress-playwright-on-rails/pull/283) by [Seifeldin7](https://github.com/Seifeldin7).
 
-### Fixed
-- **`transactional_server` comments in the generated initializer**: They no longer say the setting rolls back what your app writes, which it cannot do because Rails runs in a separate process. The seed-loading example moves from `after_transaction_start` to `after_state_reset`; make the same move if you copied the old one. [PR 286](https://github.com/shakacode/cypress-playwright-on-rails/pull/286) by [Seifeldin7](https://github.com/Seifeldin7).
-
 ## [1.21.0] - 2026-12-01
 
 ### Breaking
