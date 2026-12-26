@@ -14,7 +14,7 @@ module CypressOnRails
 
     def initialize(folder)
       @folder = File.expand_path(folder)
-      @files = Dir.glob(File.join('**', Profiler::FILE_PATTERN), base: @folder).sort
+      @files = Dir.glob(File.join('**', Profiler::FILE_PATTERN), File::FNM_DOTMATCH, base: @folder).sort
       @unreadable = 0
       @events = @files.flat_map { |file| read(File.join(@folder, file)) }
     end

@@ -561,7 +561,7 @@ can check it and follow its links without a mail server. See [Checking sent emai
 ### Finding slow test setup
 
 Set `CYPRESS_ON_RAILS_PROFILE=1` to time database resets, factories, scenarios and command responses in Rails,
-then run `bin/rails cypress:profile_report`. See [Profiling slow test setup](docs/profiling.md).
+then run `RAILS_ENV=test bin/rails cypress:profile_report`. See [Profiling slow test setup](docs/profiling.md).
 
 ### Example of using scenario with Playwright
 

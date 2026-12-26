@@ -24,10 +24,11 @@ c.profiler_enabled = true
 c.profiler_folder = 'tmp/cypress_on_rails_profile' # the default, relative to the server's working directory
 ```
 
-Then print the report. It works for Playwright runs too:
+Then print the report, in the same environment so that it reads the same settings. It works for
+Playwright runs too:
 
 ```shell
-bin/rails cypress:profile_report
+RAILS_ENV=test bin/rails cypress:profile_report
 ```
 
 ```text
@@ -96,7 +97,7 @@ Each server process writes its own file. Keep the folder from every CI job as an
 them all below one folder, and pass that folder to the report:
 
 ```shell
-bin/rails "cypress:profile_report[path/to/downloaded/profiles]"
+RAILS_ENV=test bin/rails "cypress:profile_report[path/to/downloaded/profiles]"
 ```
 
 Times from parallel jobs are added together, so the total is work done, not how long the build took.

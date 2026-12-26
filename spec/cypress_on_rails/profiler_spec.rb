@@ -570,9 +570,9 @@ RSpec.describe CypressOnRails::Profiler do
 
     let(:report) { described_class.new(configuration.profiler_folder).to_s }
 
-    it 'adds up the files of several shards' do
+    it 'adds up the files of several shards, in hidden folders too' do
       save('shard-1/timings-1-a.jsonl', timing(:response, 'clean', 100, 10), timing(:database_reset, 'clean', 90, 90))
-      save('shard-2/timings-1-b.jsonl', timing(:response, 'clean', 300, 30), timing(:database_reset, 'clean', 270, 270, failed: true))
+      save('.shard-2/timings-1-b.jsonl', timing(:response, 'clean', 300, 30), timing(:database_reset, 'clean', 270, 270, failed: true))
 
       expect(report).to include('Rails time spent on test commands: 400.0 ms (4 timings, 2 files')
       expect(report).to match(/^database_reset +360\.0 +90\.0%$/)
