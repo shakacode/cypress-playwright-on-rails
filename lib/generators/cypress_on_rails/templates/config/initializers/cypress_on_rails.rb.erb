@@ -17,6 +17,7 @@ if defined?(CypressOnRails)
     <% unless options.experimental %># <% end %>   cassette_library_dir: File.expand_path("#{__dir__}/../../<%= options.install_folder %>/fixtures/vcr_cassettes")
     <% unless options.experimental %># <% end %> }
     c.logger = Rails.logger
+    # c.profiler_enabled = true  # Time resets, factories and commands, or use ENV['CYPRESS_ON_RAILS_PROFILE']; report with RAILS_ENV=test rake cypress:profile_report
 
     # Server configuration for rake tasks (cypress:open, cypress:run, playwright:open, playwright:run)
     # c.server_host = 'localhost'  # or use ENV['CYPRESS_RAILS_HOST']

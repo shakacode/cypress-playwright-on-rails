@@ -20,6 +20,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'authentication',
         'emails',
+        'profiling',
         'factory_bot_associations',
         'BEST_PRACTICES',
         'STREAMING_AND_MULTI_PROCESS_APPS',

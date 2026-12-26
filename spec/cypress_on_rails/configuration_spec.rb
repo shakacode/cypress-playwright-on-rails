@@ -209,6 +209,17 @@ RSpec.describe CypressOnRails::Configuration do
     end
   end
 
+  describe '#profiler_enabled?' do
+    { nil => false, '' => false, '0' => false, 'false' => false, '1' => true, 'true' => true }.each do |value, enabled|
+      it "is #{enabled} when CYPRESS_ON_RAILS_PROFILE is #{value.inspect}" do
+        allow(ENV).to receive(:fetch).and_call_original
+        allow(ENV).to receive(:fetch).with('CYPRESS_ON_RAILS_PROFILE', nil).and_return(value)
+
+        expect(described_class.new.profiler_enabled?).to be(enabled)
+      end
+    end
+  end
+
   describe '#use_middleware?' do
     let(:configuration) { CypressOnRails.configuration }
 
