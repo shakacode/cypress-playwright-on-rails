@@ -23,6 +23,11 @@ module CypressOnRails
     attr_reader :middleware_token
     attr_accessor :logger
     attr_accessor :vcr_options
+    # Times database resets, factories, scenarios and command responses, see
+    # docs/profiling.md. Off unless ENV['CYPRESS_ON_RAILS_PROFILE'] is 1 or true.
+    attr_accessor :profiler_enabled
+    # Where each server process saves its timings, relative to its working directory
+    attr_accessor :profiler_folder
 
     # Hooks are user-supplied callables. `before_request` runs inside the
     # middleware; the rest run around the rake-task server lifecycle.
@@ -82,6 +87,7 @@ module CypressOnRails
       reset
     end
 
+    alias :profiler_enabled? :profiler_enabled
     alias :use_vcr_middleware? :use_vcr_middleware
     alias :use_state_reset_middleware? :use_state_reset_middleware
     alias :use_vcr_use_cassette_middleware? :use_vcr_use_cassette_middleware
@@ -125,6 +131,8 @@ module CypressOnRails
       self.middleware_token = ENV.fetch('CYPRESS_ON_RAILS_TOKEN', nil)
       self.logger = Logger.new(STDOUT)
       self.vcr_options = {}
+      self.profiler_enabled = %w[1 true].include?(ENV.fetch('CYPRESS_ON_RAILS_PROFILE', nil))
+      self.profiler_folder = 'tmp/cypress_on_rails_profile'
       
       # Server hooks
       self.before_server_start = nil

@@ -101,6 +101,7 @@ RSpec.configure do |config|
       config.logger = Logger.new('spec/test.log')
       # Keep the suite hermetic when the developer exports the token
       config.middleware_token = nil
+      config.profiler_enabled = false
     end
   end
 end
