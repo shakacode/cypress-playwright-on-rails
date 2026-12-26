@@ -9,10 +9,11 @@ instead of the work. The profiler runs inside Rails and times only the work itse
 
 ## Turn it on
 
-Set the variable for the Rails server the tests talk to:
+Set the variable for the Rails server the tests talk to. Keep `RAILS_ENV=test`: without it, hooks that
+clean the database can run against your development data.
 
 ```shell
-CYPRESS_ON_RAILS_PROFILE=1 bin/rails cypress:run
+CYPRESS_ON_RAILS_PROFILE=1 RAILS_ENV=test bin/rails cypress:run
 ```
 
 `1` and `true` turn it on; anything else leaves it off. You can also set it in

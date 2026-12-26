@@ -149,6 +149,8 @@ module CypressOnRails
       # Loads ActiveSupport's notifications, because in a Rack app the first command may be
       # what loads FactoryBot. Without ActiveSupport there is no FactoryBot to time.
       def subscribe_to_factory_bot
+        return if @subscribed # before the lock, which a request saving its timings may hold
+
         @mutex.synchronize do
           return if @subscribed
 

@@ -388,6 +388,27 @@ RSpec.describe CypressOnRails::Profiler do
       expect(events.to_s).not_to include('secret')
     end
 
+    it 'runs other requests while one is held up saving its timings' do
+      post(name: 'slow') # subscribes the profiler
+      write_command('reached', 'REACHED << 1')
+      stub_const('REACHED', Queue.new)
+      saving = Queue.new
+      disk = Queue.new
+      allow(File).to receive(:write).and_wrap_original do |original, *args, **options|
+        saving << 1
+        disk.pop
+        original.call(*args, **options)
+      end
+      requests = [Thread.new { post(name: 'slow') }]
+      saving.pop
+      requests << Thread.new { post(name: 'reached') }
+
+      expect(Timeout.timeout(5) { REACHED.pop }).to eq(1)
+    ensure
+      2.times { disk << 1 }
+      requests.each(&:join)
+    end
+
     it 'counts a request that a command makes to the middleware once' do
       write_command('reenters', <<~RUBY)
         CypressOnRails::Middleware.new(nil).call('PATH_INFO' => '/__e2e__/command',
