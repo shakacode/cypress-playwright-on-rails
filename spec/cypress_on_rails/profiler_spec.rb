@@ -360,6 +360,18 @@ RSpec.describe CypressOnRails::Profiler do
       expect(events.sum { |event| event['own_ms'] }).to be_within(0.05).of(events.last['ms'])
     end
 
+    it 'saves the timings of a request that a timeout interrupts as its own timing finishes' do
+      request = Thread.current
+      allow(described_class).to receive(:event).and_wrap_original do |original, timing, *rest|
+        Thread.new { request.raise(SecurityError, 'timed out') }.join if timing.category == :response
+        original.call(timing, *rest)
+      end
+
+      expect { post(name: 'slow') }.to raise_error(SecurityError, 'timed out')
+
+      expect(events.map { |event| event['category'] }).to eq(%w[command response])
+    end
+
     it 'does not hold a timeout while it logs that the timings cannot be saved' do
       request = Thread.current
       profiler_folder = configuration.profiler_folder
@@ -597,6 +609,12 @@ RSpec.describe CypressOnRails::Profiler do
       save('timings-1-a.jsonl', timing(:command, 'clean', 5, 5), '{"category":"comm', '{}')
 
       expect(report).to include('5.0 ms (1 timings').and include('Skipped 2 unreadable lines')
+    end
+
+    it 'reads the files in a folder that is named like a timings file' do
+      save('timings-archive.jsonl/timings-1-a.jsonl', timing(:command, 'clean', 5, 5))
+
+      expect(report).to include('5.0 ms (1 timings, 1 files')
     end
 
     it 'keeps each timing on one line, without control characters from a downloaded file' do

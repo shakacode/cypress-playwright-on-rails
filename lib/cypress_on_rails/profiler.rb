@@ -80,9 +80,12 @@ module CypressOnRails
       end
 
       # A request timeout arrives from another thread and could stop this half-way, with
-      # totals that no longer add up, so it waits until this is done.
+      # totals that no longer add up, so it waits until this is done. It is then raised as
+      # `handle_interrupt` ends, hence the `ensure`: a finished request is still saved.
       def finish(timing, failed:)
-        events = Thread.handle_interrupt(Exception => :never) { close(timing, failed) }
+        events = nil
+        Thread.handle_interrupt(Exception => :never) { events = close(timing, failed) }
+      ensure
         write(events) if events
       end
 
