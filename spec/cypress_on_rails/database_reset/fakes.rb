@@ -1,7 +1,7 @@
 module DatabaseResetFakes
   # Answers the queries MySQL would, and remembers what it was asked.
-  Connection = Struct.new(:adapter_name, :stats_expiry, :used, :statements) do
-    def tables = %w[posts users countries posts_tags]
+  Connection = Struct.new(:adapter_name, :stats_expiry, :used, :statements, :without_ids) do
+    def tables = %w[posts users countries] + without_ids
     def uncached = yield
     def execute(sql) = statements << sql
 
@@ -12,7 +12,7 @@ module DatabaseResetFakes
 
     def select_values(sql)
       statements << sql
-      sql.include?('auto_increment > 1') ? used.dup : tables - ['posts_tags']
+      sql.include?('auto_increment > 1') ? used.dup : tables - without_ids
     end
   end
 
@@ -26,6 +26,7 @@ module DatabaseResetFakes
       calls << [strategy, options]
       connection.used.select! { |table| options[:except].include?(table) }
       after_clean&.call
+      cleaners
     end
 
     def to_module

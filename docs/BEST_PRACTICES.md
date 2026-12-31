@@ -230,12 +230,11 @@ MySQL is slow to truncate tables, even empty ones. If your app has many tables, 
 ```ruby
 # e2e/app_commands/clean.rb
 CypressOnRails.reset_database
-
-# it does not read DatabaseCleaner.strategy, so list the tables to keep here
-CypressOnRails.reset_database(except: %w[countries])
 ```
 
-It goes by each table's next id, so it misses a table whose only rows have ids below 1.
+It does not read `DatabaseCleaner.strategy`, so list any tables to keep: `CypressOnRails.reset_database(except: %w[countries])`.
+
+It goes by each table's next auto-increment id. Tables without one are always truncated, and a table whose only rows have ids below 1 is missed.
 
 On other databases, or when `DatabaseCleaner` cleans more than the main database, it truncates every table as usual.
 

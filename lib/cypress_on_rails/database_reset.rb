@@ -11,17 +11,21 @@ module CypressOnRails
   module DatabaseReset
     class << self
       def call(except)
+        DatabaseCleaner::Safeguard.new.run
         if only_mysql?
-          DatabaseCleaner::Safeguard.new.run
           # Repeat, because a late request can write while truncating waits for it.
           3.times do
+            tables = used_tables + tables_without_ids
             # MySQL would read a name like `other.posts` as a table in another database.
-            tables = (used_tables + tables_without_ids).grep_v(/\./)
-            DatabaseCleaner.clean_with(:truncation, only: tables, except: except)
+            break if tables.grep(/\./).any?
+
+            # DatabaseCleaner reads an empty `only` as every table.
+            DatabaseCleaner.clean_with(:truncation, only: tables, except: except) if tables.any?
             return if (used_tables - except).empty?
           end
         end
         DatabaseCleaner.clean_with(:truncation, except: except)
+        nil # the middleware would send DatabaseCleaner's result to the browser
       end
 
       private

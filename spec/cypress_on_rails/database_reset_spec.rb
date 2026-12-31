@@ -2,7 +2,7 @@ require 'cypress-on-rails'
 require_relative 'database_reset/fakes'
 
 RSpec.describe CypressOnRails::DatabaseReset do
-  let(:connection) { DatabaseResetFakes::Connection.new('Mysql2', '86400', [], []) }
+  let(:connection) { DatabaseResetFakes::Connection.new('Mysql2', '86400', [], [], ['posts_tags']) }
   let(:main) { DatabaseResetFakes::Registered.new(:active_record, :default) }
   let(:cleaner) { DatabaseResetFakes::Cleaner.new(connection, [], [main]) }
 
@@ -26,6 +26,22 @@ RSpec.describe CypressOnRails::DatabaseReset do
       CypressOnRails.reset_database(except: [:countries])
 
       expect(cleaner.calls).to eq([[:truncation, { only: %w[posts countries posts_tags], except: ['countries'] }]])
+    end
+
+    it 'truncates nothing when no table was used' do
+      connection.without_ids.clear
+
+      CypressOnRails.reset_database
+
+      expect(cleaner.calls).to be_empty
+    end
+
+    it 'leaves a name MySQL would read as another database to DatabaseCleaner' do
+      connection.without_ids << 'other.links'
+
+      CypressOnRails.reset_database
+
+      expect(cleaner.calls).to eq([[:truncation, { except: [] }]])
     end
 
     it 'truncates everything when late requests keep writing' do
@@ -69,7 +85,7 @@ RSpec.describe CypressOnRails::DatabaseReset do
     it "makes the plain DatabaseCleaner call #{situation}" do
       set_up.call(connection, cleaner)
 
-      CypressOnRails.reset_database(except: ['countries'])
+      expect(CypressOnRails.reset_database(except: ['countries'])).to be_nil
 
       expect(cleaner.calls).to eq([[:truncation, { except: ['countries'] }]])
       expect(connection.statements).to be_empty
