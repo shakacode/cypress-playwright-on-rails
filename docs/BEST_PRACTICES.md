@@ -225,20 +225,18 @@ ECommerceSetup.run(with_orders: true)
 
 ### Faster Database Resets on MySQL
 
-MySQL is slow to truncate tables, even empty ones. If your app has many tables, replace `DatabaseCleaner.clean` in `clean.rb` with a reset that truncates only the tables a test used:
+MySQL is slow to truncate tables, even empty ones. If your app has many tables, let `DatabaseCleaner` skip the ones a test did not use. In `clean.rb`, replace both `DatabaseCleaner` lines with:
 
 ```ruby
 # e2e/app_commands/clean.rb
-CypressOnRails.reset_database
+# MySQL 8 can cache each table's next id for a day, so read it live. Leave this line out on MariaDB and MySQL 5.7.
+ActiveRecord::Base.connection.execute('SET SESSION information_schema_stats_expiry = 0')
+DatabaseCleaner.clean_with(:truncation, pre_count: true)
 ```
 
-It does not read `DatabaseCleaner.strategy`, so list any tables to keep: `CypressOnRails.reset_database(except: %w[countries])`.
+`clean_with` does not read `DatabaseCleaner.strategy`, so pass any tables to keep: `except: %w[countries]`.
 
-It goes by each table's next auto-increment id. Tables without one are always truncated, and a table whose only rows have ids below 1 is missed.
-
-It can miss rows from a request that is still running, so let requests finish before the reset.
-
-On other databases, or when `DatabaseCleaner` cleans more than the main database, it truncates every table as usual.
+Let requests finish before the reset. Rows from a request that is still running can be left behind.
 
 ### Database Cleaning Strategies
 ```ruby

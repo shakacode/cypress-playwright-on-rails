@@ -7,9 +7,6 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-- **Faster database resets on MySQL**: New `CypressOnRails.reset_database` truncates only the tables a test used. To use it in your `clean.rb`, see `docs/BEST_PRACTICES.md`. [PR 289](https://github.com/shakacode/cypress-playwright-on-rails/pull/289) by [Seifeldin7](https://github.com/Seifeldin7).
-
 ## [1.22.0] - 2026-12-24
 
 ### Added
