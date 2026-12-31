@@ -223,6 +223,25 @@ end
 ECommerceSetup.run(with_orders: true)
 ```
 
+### Faster Database Resets on MySQL
+
+MySQL is slow to truncate tables, even empty ones. `CypressOnRails.reset_database` finds the tables a test used and truncates only those:
+
+```ruby
+# e2e/app_commands/clean.rb
+CypressOnRails.reset_database
+
+# or keep some tables, such as seeded ones
+CypressOnRails.reset_database(except: %w[countries])
+
+# or reset only these
+CypressOnRails.reset_database(only: %w[users orders])
+```
+
+It needs `database_cleaner-active_record` and resets only the main database. New installs already use it. If you installed the gem earlier, replace the `DatabaseCleaner` lines in your `clean.rb` with it.
+
+On other databases it does the same as `DatabaseCleaner.clean_with(:truncation)`.
+
 ### Database Cleaning Strategies
 ```ruby
 # e2e/app_commands/clean.rb
