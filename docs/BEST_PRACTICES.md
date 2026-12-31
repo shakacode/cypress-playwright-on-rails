@@ -238,9 +238,9 @@ CypressOnRails.reset_database(except: %w[countries])
 CypressOnRails.reset_database(only: %w[users orders])
 ```
 
-It needs `database_cleaner-active_record` and resets only the main database. New installs already use it. If you installed the gem earlier, replace the `DatabaseCleaner` lines in your `clean.rb` with it.
+New installs already use it. If you installed the gem earlier, replace the `DatabaseCleaner` lines in your `clean.rb` with it.
 
-On other databases, `DatabaseCleaner` truncates every table as before.
+Everywhere else it is the same as `DatabaseCleaner.clean_with(:truncation)`. That includes PostgreSQL and SQLite, and MySQL apps where `DatabaseCleaner` cleans more than the main database.
 
 ### Database Cleaning Strategies
 ```ruby

@@ -7,13 +7,14 @@ module DatabaseResetFakes
   end
 
   # Answers the queries MySQL would, and remembers what it was asked.
-  Connection = Struct.new(:adapter_name, :mariadb, :with_rows, :with_used_ids, :uncommitted, :statements) do
+  Connection = Struct.new(:adapter_name, :mariadb, :with_rows, :with_used_ids, :uncommitted, :statements,
+                          :transaction_open) do
     alias_method :mariadb?, :mariadb
+    alias_method :transaction_open?, :transaction_open
 
     def tables = %w[posts users countries schema_migrations]
     def database_version = Version.new([8, 0, 36])
     def uncached = yield
-    def transaction_open? = false
 
     def transaction(isolation:)
       self.isolation = isolation
@@ -25,6 +26,11 @@ module DatabaseResetFakes
     def quote(value) = "'#{value}'"
     def quote_table_name(name) = "`#{name}`"
     def execute(sql) = statements << sql
+
+    def select_value(sql)
+      statements << sql
+      86_400
+    end
 
     def select_values(sql)
       statements << sql
@@ -39,26 +45,26 @@ module DatabaseResetFakes
     attr_accessor :isolation
   end
 
-  # The cleaner for the main database. `after_clean` stands in for a late request.
-  Cleaner = Struct.new(:connection, :calls, :after_clean) do
-    def clean_with(strategy, options)
-      calls << [strategy, options]
+  Registered = Struct.new(:orm, :db)
+
+  # Stands in for DatabaseCleaner. `after_clean` is what a late request does meanwhile.
+  Cleaner = Struct.new(:connection, :calls, :registered, :after_clean) do
+    def cleaners = registered.to_h { |cleaner| [cleaner, cleaner] }
+
+    def clean_with(*args)
+      calls << args
+      only = args.last[:only] if args.last.is_a?(Hash)
       [connection.with_rows, connection.with_used_ids, connection.uncommitted].each do |tables|
-        tables.reject! { |table| Array(options[:only]).include?(table) }
+        tables.reject! { |table| only.nil? || only.include?(table) }
       end
       after_clean&.call
     end
   end
 
-  # Has no top-level clean_with, because that would clean every registered database.
-  def self.database_cleaner(cleaner)
-    Module.new do
-      const_set(:Safeguard, Class.new { def run = nil })
-      define_singleton_method(:[]) { |orm| { active_record: cleaner }.fetch(orm) }
-    end
-  end
-
-  Base = Struct.new(:connection) do
+  # Has no `connection`, because Active Record can be set to refuse it.
+  Base = Struct.new(:leased, :table_name_prefix, :table_name_suffix) do
+    def connection_pool = self
+    def with_connection = yield(leased)
     def schema_migrations_table_name = 'schema_migrations'
     def internal_metadata_table_name = 'ar_internal_metadata'
   end

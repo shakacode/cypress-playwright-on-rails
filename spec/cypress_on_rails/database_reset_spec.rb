@@ -3,10 +3,11 @@ require_relative 'database_reset/fakes'
 
 RSpec.describe CypressOnRails::DatabaseReset do
   let(:connection) { DatabaseResetFakes::Connection.new('Mysql2', false, ['schema_migrations'], [], [], []) }
-  let(:cleaner) { DatabaseResetFakes::Cleaner.new(connection, []) }
+  let(:main) { DatabaseResetFakes::Registered.new(:active_record, :default) }
+  let(:cleaner) { DatabaseResetFakes::Cleaner.new(connection, [], [main]) }
 
   before do
-    stub_const('DatabaseCleaner', DatabaseResetFakes.database_cleaner(cleaner))
+    stub_const('DatabaseCleaner', cleaner)
     stub_const('ActiveRecord::Base', DatabaseResetFakes::Base.new(connection))
   end
 
@@ -61,11 +62,45 @@ RSpec.describe CypressOnRails::DatabaseReset do
       expect(cleaner.calls.map(&:last)).to eq([{ only: ['posts'] }, { only: ['users'] }])
     end
 
-    it 'reads live id counters instead of the ones MySQL 8 caches' do
+    it 'truncates everything when late requests keep writing' do
+      connection.with_rows << 'posts'
+      cleaner.after_clean = -> { connection.with_rows << 'posts' }
+
+      CypressOnRails.reset_database(except: ['countries'])
+
+      expect(cleaner.calls.last).to eq([:truncation, { except: ['countries'] }])
+    end
+
+    it 'truncates everything inside a transaction, which may not see new rows' do
+      connection.transaction_open = true
+
       CypressOnRails.reset_database
 
-      setting = connection.statements.index('SET SESSION information_schema_stats_expiry = 0')
-      expect(setting).to be < connection.statements.index { |sql| sql.include?('auto_increment') }
+      expect(cleaner.calls).to eq([[:truncation]])
+    end
+
+    it 'truncates everything when DatabaseCleaner also cleans another database' do
+      cleaner.registered << DatabaseResetFakes::Registered.new(:active_record, :reports)
+
+      CypressOnRails.reset_database
+
+      expect(cleaner.calls).to eq([[:truncation]])
+    end
+
+    it 'truncates everything when DatabaseCleaner was pointed at another database' do
+      main.db = :reports
+
+      CypressOnRails.reset_database
+
+      expect(cleaner.calls).to eq([[:truncation]])
+    end
+
+    it 'reads live id counters instead of the ones MySQL 8 caches, then restores the setting' do
+      CypressOnRails.reset_database
+
+      expect(connection.statements.last(4)).to match(
+        [/SELECT @@SESSION/, /SET .*expiry = 0/, /auto_increment/, /SET .*expiry = 86400/]
+      )
     end
 
     it 'does not send the MySQL 8 setting to MariaDB, which rejects it' do
@@ -78,13 +113,19 @@ RSpec.describe CypressOnRails::DatabaseReset do
   end
 
   context 'with another database' do
-    it 'leaves finding the tables to DatabaseCleaner' do
-      connection.adapter_name = 'PostgreSQL'
+    before { connection.adapter_name = 'PostgreSQL' }
 
-      CypressOnRails.reset_database(except: ['countries'])
+    it 'makes the plain DatabaseCleaner call' do
+      CypressOnRails.reset_database
 
-      expect(cleaner.calls).to eq([[:truncation, { except: ['countries'] }]])
+      expect(cleaner.calls).to eq([[:truncation]])
       expect(connection.statements).to be_empty
+    end
+
+    it 'passes only and except on to DatabaseCleaner' do
+      CypressOnRails.reset_database(only: %w[posts users], except: ['users'])
+
+      expect(cleaner.calls).to eq([[:truncation, { only: %w[posts users], except: ['users'] }]])
     end
   end
 
