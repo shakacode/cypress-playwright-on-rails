@@ -1,3 +1,4 @@
+require 'cypress_on_rails/profiler'
 require 'cypress_on_rails/token_authentication'
 
 module CypressOnRails
@@ -13,7 +14,7 @@ module CypressOnRails
         rejection = invalid_middleware_token_response(env)
         return rejection unless rejection.nil?
 
-        reset_application_state
+        Profiler.measure_request('reset_state') { reset_application_state }
         [200, { 'Content-Type' => 'text/plain' }, ['State reset completed']]
       else
         @app.call(env)
@@ -26,6 +27,21 @@ module CypressOnRails
       config = CypressOnRails.configuration
 
       # Default state reset actions
+      Profiler.measure(:database_reset, 'reset_state') { clear_database }
+
+      # Clear Rails cache
+      Rails.cache.clear if defined?(Rails) && Rails.cache
+
+      # Reset any class-level state
+      clear_autoloaded_constants
+
+      # Run after_state_reset hook after cleanup is complete
+      return unless config.after_state_reset
+
+      Profiler.measure(:hook, 'after_state_reset') { run_hook(config.after_state_reset) }
+    end
+
+    def clear_database
       if defined?(DatabaseCleaner)
         DatabaseCleaner.clean_with(:truncation)
       elsif defined?(ActiveRecord::Base)
@@ -47,15 +63,6 @@ module CypressOnRails
           end
         end
       end
-
-      # Clear Rails cache
-      Rails.cache.clear if defined?(Rails) && Rails.cache
-
-      # Reset any class-level state
-      clear_autoloaded_constants
-
-      # Run after_state_reset hook after cleanup is complete
-      run_hook(config.after_state_reset)
     end
 
     # Rails only builds a reloadable autoloader when reloading is enabled, and

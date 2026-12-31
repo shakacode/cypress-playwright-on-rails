@@ -1,4 +1,5 @@
 require 'cypress_on_rails/configuration'
+require 'cypress_on_rails/profiler'
 require 'cypress_on_rails/simple_rails_factory'
 
 module CypressOnRails
@@ -80,16 +81,20 @@ module CypressOnRails
     end
 
     def reload
+      Profiler.measure(:factory_reload, 'reload') { load_factories }
+    end
+
+    private
+
+    def load_factories
       @latest_mtime = current_latest_mtime
       logger.info 'Loading Factories'
       factory.reload
       files.each do |file|
         logger.debug "-- Loading: #{file}"
         @kernel.load(file)
-      end 
+      end
     end
-
-    private
 
     # @param [String,Array] arg
     def files=(array)

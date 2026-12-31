@@ -558,6 +558,11 @@ For apps that use Devise, `cy.forceLogin({ email: 'someuser@mail.com' })` (Cypre
 `cy.appEmails()` (Cypress) and `appEmails()` (Playwright) return the mail the app sent, so a test
 can check it and follow its links without a mail server. See [Checking sent emails](docs/emails.md).
 
+### Finding slow test setup
+
+Set `CYPRESS_ON_RAILS_PROFILE=1` to time database resets, factories, scenarios and command responses in Rails,
+then run `RAILS_ENV=test bin/rails cypress:profile_report`. See [Profiling slow test setup](docs/profiling.md).
+
 ### Example of using scenario with Playwright
 
 Scenarios are named `before` blocks that you can reference in your test.

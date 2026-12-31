@@ -1,8 +1,11 @@
+require 'cypress_on_rails/profiler'
+
 module CypressOnRails
   module SimpleRailsFactory
     def self.create(type, *params)
       params = [{}] if params.empty?
-      type.camelize.constantize.create!(*params)
+      model = type.camelize.constantize # raises before anything but a name can become the timing's name
+      Profiler.measure(:factory, "create #{type}") { model.create!(*params) }
     end
 
     def self.create_list(type, amount, *params)
