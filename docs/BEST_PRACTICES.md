@@ -240,7 +240,7 @@ CypressOnRails.reset_database(only: %w[users orders])
 
 It needs `database_cleaner-active_record` and resets only the main database. New installs already use it. If you installed the gem earlier, replace the `DatabaseCleaner` lines in your `clean.rb` with it.
 
-On other databases it does the same as `DatabaseCleaner.clean_with(:truncation)`.
+On other databases, `DatabaseCleaner` truncates every table as before.
 
 ### Database Cleaning Strategies
 ```ruby

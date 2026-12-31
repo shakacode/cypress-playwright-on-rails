@@ -10,6 +10,8 @@ module CypressOnRails
 
   module DatabaseReset
     MYSQL_ADAPTERS = %w[Mysql2 Trilogy].freeze
+    # A late request can write again while a table is being truncated.
+    MAX_PASSES = 3
 
     class << self
       def call(only: nil, except: [])
@@ -18,15 +20,24 @@ module CypressOnRails
         # DatabaseCleaner reads an empty `only` as "every table".
         return if only && only.empty?
 
-        if mysql?
-          only = connection.uncached { used_tables((only || connection.tables) - except) }
-          return if only.empty?
-        end
+        DatabaseCleaner::Safeguard.new.run
+        return truncate({ only: only, except: except }.compact) unless mysql?
 
-        DatabaseCleaner.clean_with(:truncation, { only: only, except: except }.compact)
+        MAX_PASSES.times do
+          used = connection.uncached { used_tables((only || connection.tables) - except - rails_tables) }
+          break if used.empty?
+
+          truncate(only: used)
+        end
       end
 
       private
+
+      # Top-level DatabaseCleaner.clean_with would also clean any other
+      # databases the app registered.
+      def truncate(options)
+        DatabaseCleaner[:active_record].clean_with(:truncation, options)
+      end
 
       def connection
         ActiveRecord::Base.connection
@@ -34,6 +45,10 @@ module CypressOnRails
 
       def mysql?
         defined?(ActiveRecord::Base) && MYSQL_ADAPTERS.include?(connection.adapter_name)
+      end
+
+      def rails_tables
+        [ActiveRecord::Base.schema_migrations_table_name, ActiveRecord::Base.internal_metadata_table_name]
       end
 
       # An empty table still counts as used when its next id is not 1.
@@ -49,7 +64,14 @@ module CypressOnRails
           "SELECT #{connection.quote(table)} FROM DUAL " \
             "WHERE EXISTS (SELECT 1 FROM #{connection.quote_table_name(table)})"
         end
-        connection.select_values(queries.join(' UNION ALL '))
+        read_uncommitted { connection.select_values(queries.join(' UNION ALL ')) }
+      end
+
+      # Sees rows a late request is still writing. Truncating then waits for it.
+      def read_uncommitted(&block)
+        return yield if connection.transaction_open?
+
+        connection.transaction(isolation: :read_uncommitted, &block)
       end
 
       def tables_with_used_ids
