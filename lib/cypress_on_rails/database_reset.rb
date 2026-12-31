@@ -15,12 +15,12 @@ module CypressOnRails
         if only_mysql?
           # Repeat, because a late request can write while truncating waits for it.
           3.times do
-            tables = used_tables + tables_without_ids
+            tables = used_tables + tables_without_ids - except
             # MySQL would read a name like `other.posts` as a table in another database.
             break if tables.grep(/\./).any?
 
-            # DatabaseCleaner reads an empty `only` as every table.
-            DatabaseCleaner.clean_with(:truncation, only: tables, except: except) if tables.any?
+            # DatabaseCleaner reads an empty `only` as every table, and 1.x refuses `only` with `except`.
+            DatabaseCleaner.clean_with(:truncation, only: tables) if tables.any?
             return if (used_tables - except).empty?
           end
         end

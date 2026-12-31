@@ -17,7 +17,7 @@ RSpec.describe CypressOnRails::DatabaseReset do
 
       CypressOnRails.reset_database
 
-      expect(cleaner.calls).to eq([[:truncation, { only: %w[users posts_tags], except: [] }]])
+      expect(cleaner.calls).to eq([[:truncation, { only: %w[users posts_tags] }]])
     end
 
     it 'keeps the tables in except' do
@@ -25,7 +25,7 @@ RSpec.describe CypressOnRails::DatabaseReset do
 
       CypressOnRails.reset_database(except: [:countries])
 
-      expect(cleaner.calls).to eq([[:truncation, { only: %w[posts countries posts_tags], except: ['countries'] }]])
+      expect(cleaner.calls).to eq([[:truncation, { only: %w[posts posts_tags] }]])
     end
 
     it 'truncates nothing when no table was used' do

@@ -24,7 +24,7 @@ module DatabaseResetFakes
 
     def clean_with(strategy, options)
       calls << [strategy, options]
-      connection.used.select! { |table| options[:except].include?(table) }
+      connection.used.select! { |table| options[:only] ? !options[:only].include?(table) : options[:except].include?(table) }
       after_clean&.call
       cleaners
     end
