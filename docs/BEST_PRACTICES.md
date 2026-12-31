@@ -236,6 +236,8 @@ It does not read `DatabaseCleaner.strategy`, so list any tables to keep: `Cypres
 
 It goes by each table's next auto-increment id. Tables without one are always truncated, and a table whose only rows have ids below 1 is missed.
 
+It can miss rows from a request that is still running, so let requests finish before the reset.
+
 On other databases, or when `DatabaseCleaner` cleans more than the main database, it truncates every table as usual.
 
 ### Database Cleaning Strategies
