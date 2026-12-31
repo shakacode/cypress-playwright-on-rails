@@ -1,5 +1,6 @@
 if defined?(DatabaseCleaner)
   # cleaning the database using database_cleaner
+  DatabaseCleaner.strategy = :truncation
   # to keep some tables, add for example: except: %w[countries]
   CypressOnRails.reset_database
 else

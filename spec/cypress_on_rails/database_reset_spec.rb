@@ -2,12 +2,15 @@ require 'cypress-on-rails'
 require_relative 'database_reset/fakes'
 
 RSpec.describe CypressOnRails::DatabaseReset do
-  let(:connection) { DatabaseResetFakes::Connection.new('Mysql2', false, ['schema_migrations'], [], [], []) }
+  let(:connection) do
+    DatabaseResetFakes::Connection.new(adapter_name: 'Mysql2', stats_expiry: '86400', with_rows: ['schema_migrations'],
+                                       with_used_ids: [], uncommitted: [], statements: [])
+  end
   let(:main) { DatabaseResetFakes::Registered.new(:active_record, :default) }
   let(:cleaner) { DatabaseResetFakes::Cleaner.new(connection, [], [main]) }
 
   before do
-    stub_const('DatabaseCleaner', cleaner)
+    stub_const('DatabaseCleaner', cleaner.to_module)
     stub_const('ActiveRecord::Base', DatabaseResetFakes::Base.new(connection))
   end
 
@@ -27,18 +30,8 @@ RSpec.describe CypressOnRails::DatabaseReset do
       expect(cleaner.calls).to be_empty
     end
 
-    it 'ignores used tables outside only, and names that do not exist' do
-      connection.with_rows.push('posts', 'users')
-
-      CypressOnRails.reset_database(only: %w[posts missing])
-
-      expect(cleaner.calls).to eq([[:truncation, { only: ['posts'] }]])
-      expect(connection.statements.join).not_to include('missing')
-    end
-
     it 'keeps the tables in except' do
       connection.with_rows.push('posts', 'countries')
-      connection.with_used_ids << 'countries'
 
       CypressOnRails.reset_database(except: [:countries])
 
@@ -53,90 +46,52 @@ RSpec.describe CypressOnRails::DatabaseReset do
       expect(cleaner.calls).to eq([[:truncation, { only: ['posts'] }]])
     end
 
-    it 'looks again after truncating, in case a late request wrote elsewhere meanwhile' do
-      connection.with_rows << 'posts'
-      cleaner.after_clean = -> { connection.with_rows << 'users' if cleaner.calls.one? }
-
-      CypressOnRails.reset_database
-
-      expect(cleaner.calls.map(&:last)).to eq([{ only: ['posts'] }, { only: ['users'] }])
-    end
-
     it 'truncates everything when late requests keep writing' do
       connection.with_rows << 'posts'
       cleaner.after_clean = -> { connection.with_rows << 'posts' }
 
       CypressOnRails.reset_database(except: ['countries'])
 
-      expect(cleaner.calls.last).to eq([:truncation, { except: ['countries'] }])
+      expect(cleaner.calls).to eq(([[:truncation, { only: ['posts'] }]] * 3) << [:truncation, { except: ['countries'] }])
     end
 
-    it 'truncates everything inside a transaction, which may not see new rows' do
-      connection.transaction_open = true
+    it 'reads live id counters, then restores the setting' do
+      CypressOnRails.reset_database
+
+      expect(connection.statements.last(3)).to match([/expiry = 0/, /auto_increment/, /expiry = 86400/])
+    end
+
+    it 'leaves the setting alone where it does not exist, as on MariaDB' do
+      connection.stats_expiry = nil
 
       CypressOnRails.reset_database
 
-      expect(cleaner.calls).to eq([[:truncation]])
+      expect(connection.statements.join).not_to include('SET SESSION')
     end
 
-    it 'truncates everything when DatabaseCleaner also cleans another database' do
-      cleaner.registered << DatabaseResetFakes::Registered.new(:active_record, :reports)
+    it 'runs no query when DatabaseCleaner refuses the database' do
+      cleaner.refusal = 'production'
 
-      CypressOnRails.reset_database
-
-      expect(cleaner.calls).to eq([[:truncation]])
-    end
-
-    it 'truncates everything when DatabaseCleaner was pointed at another database' do
-      main.db = :reports
-
-      CypressOnRails.reset_database
-
-      expect(cleaner.calls).to eq([[:truncation]])
-    end
-
-    it 'reads live id counters instead of the ones MySQL 8 caches, then restores the setting' do
-      CypressOnRails.reset_database
-
-      expect(connection.statements.last(4)).to match(
-        [/SELECT @@SESSION/, /SET .*expiry = 0/, /auto_increment/, /SET .*expiry = 86400/]
-      )
-    end
-
-    it 'does not send the MySQL 8 setting to MariaDB, which rejects it' do
-      connection.mariadb = true
-
-      CypressOnRails.reset_database
-
-      expect(connection.statements.join).not_to include('information_schema_stats_expiry')
-    end
-  end
-
-  context 'with another database' do
-    before { connection.adapter_name = 'PostgreSQL' }
-
-    it 'makes the plain DatabaseCleaner call' do
-      CypressOnRails.reset_database
-
-      expect(cleaner.calls).to eq([[:truncation]])
+      expect { CypressOnRails.reset_database }.to raise_error('production')
       expect(connection.statements).to be_empty
     end
-
-    it 'passes only and except on to DatabaseCleaner' do
-      CypressOnRails.reset_database(only: %w[posts users], except: ['users'])
-
-      expect(cleaner.calls).to eq([[:truncation, { only: %w[posts users], except: ['users'] }]])
-    end
   end
 
-  %w[Mysql2 PostgreSQL].each do |adapter|
-    it "resets nothing for an empty only list on #{adapter}, rather than everything" do
-      connection.adapter_name = adapter
-      connection.with_rows << 'posts'
+  {
+    'on another database' => ->(connection, _) { connection.adapter_name = 'PostgreSQL' },
+    'inside a transaction' => ->(connection, _) { connection.transaction_open = true },
+    'when DatabaseCleaner cleans a second database' => lambda { |_, cleaner|
+      cleaner.registered << DatabaseResetFakes::Registered.new(:active_record, :reports)
+    },
+    'when DatabaseCleaner cleans a different database' => ->(_, cleaner) { cleaner.registered[0].db = :reports }
+  }.each do |situation, set_up|
+    it "makes the plain DatabaseCleaner call #{situation}" do
+      set_up.call(connection, cleaner)
 
-      CypressOnRails.reset_database(only: [])
+      CypressOnRails.reset_database(except: ['countries'])
 
-      expect(cleaner.calls).to be_empty
+      expect(cleaner.calls).to eq([[:truncation, { except: ['countries'] }]])
+      expect(connection.statements).to be_empty
     end
   end
 end
