@@ -62,8 +62,10 @@ module CypressOnRails
 
     def slowest_table
       groups = @events.group_by { |event| event.values_at('category', 'name') }
-      slowest = groups.sort_by { |key, events| [-sum(events, 'ms'), key.join(' ')] }.first(SLOWEST_LIMIT)
-      title = "Slowest by total time, nested work included (#{slowest.size} of #{groups.size})"
+      # Not by total time: the requests and scenarios around slow work would push it off the list.
+      slowest = groups.sort_by { |key, events| [-sum(events, 'own_ms'), -sum(events, 'ms'), key.join(' ')] }
+                      .first(SLOWEST_LIMIT)
+      title = "Slowest by own time (#{slowest.size} of #{groups.size}), total includes nested work"
       [title, table_row(%w[category name], ['count', 'total ms', 'own ms', 'avg ms', 'p95 ms', 'max ms', 'failed']),
        *slowest.map { |key, events| slowest_row(key, events) }].join("\n")
     end

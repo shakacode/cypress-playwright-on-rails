@@ -599,6 +599,16 @@ RSpec.describe CypressOnRails::Profiler do
       expect(report.index('create slow')).to be < report.index('create fast')
     end
 
+    it 'lists slow factories before the many requests and scenarios that contain them' do
+      rows = Array.new(20) do |i|
+        [timing(:response, "scenarios/#{i}", 102, 1), timing(:scenario, "scenarios/#{i}", 101, 1), timing(:factory, "create #{i}", 100, 100)]
+      end
+      save('timings-1-a.jsonl', *rows.flatten)
+
+      expect(report).to include('Slowest by own time (20 of 60)')
+      expect(report.scan(/^factory +create \d+ /).size).to eq(20)
+    end
+
     it 'keeps the fraction of an average' do
       save('timings-1-a.jsonl', timing(:command, 'clean', 1, 1), timing(:command, 'clean', 2, 2))
 

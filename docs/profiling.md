@@ -4,6 +4,8 @@ The profiler shows where Rails spends its time on behalf of your tests: resettin
 running factories and scenarios, and answering commands. It is off by default. While it is off,
 nothing is timed or written.
 
+It is experimental: the settings, the report and the file format may still change.
+
 Cypress queues commands and runs them later, so timing a `cy.app` call in a spec can measure the wait
 instead of the work. The profiler runs inside Rails and times only the work itself.
 
@@ -42,14 +44,14 @@ scenario                12.0        6.0%
 response                 5.0        2.5%
 command                  3.0        1.5%
 
-Slowest by total time, nested work included (6 of 6)
+Slowest by own time (6 of 6), total includes nested work
 category         name                                           count    total ms      own ms      avg ms      p95 ms      max ms      failed
-response         clean                                              1       125.0         2.0       125.0       125.0       125.0           0
-command          clean                                              1       123.0         3.0       123.0       123.0       123.0           0
 database_reset   clean                                              1       120.0       120.0       120.0       120.0       120.0           0
-response         scenarios/basic                                    1        75.0         3.0        75.0        75.0        75.0           0
-scenario         scenarios/basic                                    1        72.0        12.0        72.0        72.0        72.0           0
 factory          create post                                        1        60.0        60.0        60.0        60.0        60.0           0
+scenario         scenarios/basic                                    1        72.0        12.0        72.0        72.0        72.0           0
+command          clean                                              1       123.0         3.0       123.0       123.0       123.0           0
+response         scenarios/basic                                    1        75.0         3.0        75.0        75.0        75.0           0
+response         clean                                              1       125.0         2.0       125.0       125.0       125.0           0
 ```
 
 The report adds up every run in the folder. Delete the folder before a run you want to look at alone.
@@ -67,8 +69,8 @@ The report adds up every run in the folder. Delete the folder before a run you w
 | `hook` | The `after_state_reset` hook |
 
 Timings nest. *Total* includes nested work, so a scenario's total contains its factories. *Own*
-leaves nested work out, so own times add up without counting anything twice. To find what to fix, look
-for a high own time.
+leaves nested work out, so own times add up without counting anything twice. The report lists the
+highest own time first, because that is where the time goes.
 
 *Failed* counts work that raised an error or was interrupted, and requests answered with an error status.
 
