@@ -1,10 +1,17 @@
 module DatabaseResetFakes
+  # Compares with a version string, as the Active Record class does.
+  Version = Struct.new(:parts) do
+    include Comparable
+
+    def <=>(other) = parts <=> other.split('.').map(&:to_i)
+  end
+
   # Answers the queries MySQL would, and remembers what it was asked.
   Connection = Struct.new(:adapter_name, :mariadb, :with_rows, :with_used_ids, :uncommitted, :statements) do
     alias_method :mariadb?, :mariadb
 
     def tables = %w[posts users countries schema_migrations]
-    def database_version = Gem::Version.new('8.0.36')
+    def database_version = Version.new([8, 0, 36])
     def uncached = yield
     def transaction_open? = false
 
