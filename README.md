@@ -790,7 +790,8 @@ require 'cypress_on_rails/server'
 
 CypressOnRails::Server.new(transactional: false).with_server do |info|
   # info also has host, port, pid and pgid
-  system({ 'BASE_URL' => info.base_url }, 'bin/my-e2e-runner')
+  # exception: true makes the script fail when the tests do
+  system({ 'BASE_URL' => info.base_url }, 'bin/my-e2e-runner', exception: true)
 end
 ```
 

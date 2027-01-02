@@ -87,6 +87,21 @@ RSpec.describe CypressOnRails::Server do
       expect(info).to have_attributes(port: server.port, base_url: "http://127.0.0.1:#{server.port}")
     end
 
+    it 'does not signal the previous process group when the respawn fails' do
+      server = described_class.new(host: '127.0.0.1')
+      spawns = 0
+      allow(server).to receive(:server_responding?).and_return(false)
+      allow(server).to receive(:stop_server).and_call_original
+      allow(server).to receive(:spawn) do |*command, **options|
+        raise Errno::ENOENT, 'bundle' if (spawns += 1) > 1
+
+        Process.spawn(RbConfig.ruby, '-e', bind_failure_script(requested_port(command)), **options)
+      end
+
+      expect { server.with_server { :never } }.to raise_error(CypressOnRails::ServerError, /failed to spawn/)
+      expect(server).to have_received(:stop_server).with(nil).once
+    end
+
     it 'does not retry a bind failure when the port was configured explicitly' do
       server = described_class.new(host: '127.0.0.1', port: 4321)
       spawns = 0
@@ -1038,9 +1053,12 @@ RSpec.describe CypressOnRails::Server do
       expect(connection).to have_received(:rollback_transaction).once
     end
 
-    it 'stops the server when the rollback raises' do
+    it 'rolls back before stopping the server, and stops it even when the rollback raises' do
       stub_const('ActiveRecord::Base', double(connection: connection))
-      allow(connection).to receive(:rollback_transaction).and_raise('connection lost')
+      allow(connection).to receive(:rollback_transaction) do
+        expect(server.send(:process_group_exists?)).to be(true)
+        raise 'connection lost'
+      end
 
       expect { server.with_server { :ok } }.to raise_error('connection lost')
     end
@@ -1066,6 +1084,12 @@ RSpec.describe CypressOnRails::Server do
 
       spawn_script('sleep 30')
       expect(server.with_server { :second }).to eq(:second)
+    end
+
+    it 'can be reused while processes from its last run linger' do
+      server.instance_variable_set(:@server_pgid, Process.getpgrp)
+
+      expect(server.with_server { :again }).to eq(:again)
     end
 
     it 'escalates to KILL when the block raises and the server ignores TERM' do

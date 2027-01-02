@@ -53,15 +53,15 @@ module CypressOnRails
       @install_folder = options[:install_folder] || config.install_folder || detect_install_folder
       @transactional = options.fetch(:transactional, config.transactional_server)
       # Process management: track PID and process group for proper cleanup
-      @server_pid = nil
-      @server_pgid = nil
+      @server_pid = @server_pgid = nil
+      @server_running = false
     end
 
     # Runs the block with the managed Rails server up, passing it a frozen Info,
     # and returns the block's value. The server is stopped however the block exits.
     def with_server
       raise ArgumentError, 'with_server requires a block' unless block_given?
-      raise ServerError, 'server is already running on this CypressOnRails::Server instance' if process_group_exists?
+      raise ServerError, 'server is already running on this CypressOnRails::Server instance' if @server_running
 
       start_server { yield Info.new(host: host, port: port, pid: @server_pid, pgid: @server_pgid, base_url: base_url).freeze }
     end
@@ -136,6 +136,7 @@ module CypressOnRails
     end
 
     def start_server
+      @server_running = true
       config = CypressOnRails.configuration
       run_hook(config.before_server_start)
 
@@ -175,6 +176,7 @@ module CypressOnRails
       result
     ensure
       ENV.delete('CYPRESS')
+      @server_running = false
     end
 
     # Rolls back only the transaction this run opened, never the caller's.
@@ -191,9 +193,9 @@ module CypressOnRails
       puts "Starting Rails server: #{server_args.join(' ')}"
 
       @server_command = server_args
-      @server_exit_status = nil
-      @server_status_unavailable = false
-      @server_stopped = false
+      # Cleared so that a failed respawn never signals the previous group.
+      @server_pid = @server_pgid = @server_exit_status = nil
+      @server_status_unavailable = @server_stopped = false
       start_server_output_capture
       begin
         @server_pid = spawn(*server_args, out: @server_stdout_writer, err: @server_stderr_writer, pgroup: true)
