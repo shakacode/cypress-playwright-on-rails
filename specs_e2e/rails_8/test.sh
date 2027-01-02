@@ -75,6 +75,16 @@ rm -vf test/playwright/e2e/rails_examples/using_vcr.cy.js
 cp -fv e2e_specs/playwright/force_login.spec.js test/playwright/e2e/
 cp -fv e2e_specs/playwright/app_emails.spec.js test/playwright/e2e/
 
+echo '-- cypress_on_rails:doctor (playwright)'
+RAILS_MAX_THREADS=1 bundle exec ./bin/rails cypress_on_rails:doctor -- --json | ruby -rjson -e '
+  report = JSON.parse($stdin.read)
+  checks = report.fetch("checks")
+  non_ok = checks.reject { |check| check["status"] == "ok" }
+  unless report["ok"] && checks.size == 7 && non_ok.empty?
+    abort("Expected 7 ok playwright doctor checks, got #{checks.size}: #{non_ok.inspect}")
+  end
+'
+
 echo '-- playwright run'
 cd test
 cp -fv ../../playwright.config.js .

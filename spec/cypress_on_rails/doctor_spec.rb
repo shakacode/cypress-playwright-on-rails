@@ -315,6 +315,17 @@ RSpec.describe CypressOnRails::Doctor do
       result = check_result(build_doctor, :vcr)
       expect(result).to be_ok
       expect(result.details[:usage_files]).to be_empty
+
+      config.install_folder = File.join(tmp_root, 'e2e/playwright')
+      write_app_file('e2e/playwright/support/on-rails.js', "const url = '/__e2e__/vcr/insert'\n")
+      expect(check_result(build_doctor, :vcr)).to be_ok
+    end
+
+    it 'passes VCR check in production when VCR middleware is disabled even if specs call VCR' do
+      write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      result = check_result(build_doctor(rails_env: 'production', middleware_stack: []), :vcr)
+      expect(result).to be_ok
+      expect(result.message).to include('disabled in production')
     end
 
     it 'warns (not fails) when only the untouched generated rails_examples/using_vcr.cy.js calls VCR' do
@@ -472,9 +483,12 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(doctor, :server).message).to include('Errno::EPERM')
     end
 
-    it 'validates readiness timeout (allowing floats), readiness URI, and unbindable server_host' do
+    it 'validates readiness timeout (numeric only), readiness URI, padded host, and unbindable server_host' do
       config.server_readiness_timeout = 0.5
       expect(check_result(build_doctor, :server)).to be_ok
+
+      config.server_readiness_timeout = '5'
+      expect(check_result(build_doctor, :server)).to be_fail
 
       config.server_readiness_timeout = 0
       expect(check_result(build_doctor, :server)).to be_fail
@@ -484,6 +498,11 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor, :server)).to be_fail
 
       config.server_readiness_path = '/'
+      config.server_host = 'localhost '
+      expect(check_result(build_doctor, :server)).to be_fail
+    end
+
+    it 'fails on unbracketed IPv6 host or unbindable server_host with auto-selected port' do
       config.server_host = '::1'
       expect(check_result(build_doctor, :server)).to be_fail
 

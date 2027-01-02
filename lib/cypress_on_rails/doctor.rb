@@ -150,7 +150,7 @@ class CypressOnRails::Doctor
       return false unless SCAN_EXTENSIONS.include?(File.extname(path).downcase)
 
       rel = CypressOnRails::Doctor.relative_subpath(path, @install_path)
-      !%r{\Aplaywright/support/on-rails\.[jt]sx?\z}i.match?(rel)
+      !%r{\A(?:playwright/)?support/on-rails\.[jt]sx?\z}i.match?(rel)
     end
 
     def generated_vcr_example?(path)
@@ -202,6 +202,7 @@ class CypressOnRails::Doctor
 
       return both_middlewares_failure(details) if use_insert && use_cassette
       return boot_blocked_warning(details) if @boot_error
+      return result(:ok, 'VCR middleware is disabled in production', details: details) if @rails_env == 'production' && !use_insert && !use_cassette
       return insert_eject_mismatch(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
       return missing_generic_vcr(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
 
@@ -365,7 +366,7 @@ class CypressOnRails::Doctor
       return bin_warning if bin_status == :fail
 
       host = server_host
-      return invalid_host_result(@configuration.server_host) if host.empty?
+      return invalid_host_result(@configuration.server_host) if host.strip.empty?
 
       raw_port, source = configured_server_port
       path = server_readiness_path
@@ -559,7 +560,7 @@ class CypressOnRails::Doctor
     end
 
     def server_host
-      @configuration.server_host.to_s.strip
+      @configuration.server_host.to_s
     end
 
     def configured_server_port
@@ -585,12 +586,10 @@ class CypressOnRails::Doctor
     end
 
     def parse_positive_number(raw)
-      return nil if raw.nil?
+      return nil unless raw.is_a?(Numeric)
 
-      value = Float(raw)
-      value.finite? && value.positive? ? value : nil
-    rescue ArgumentError, TypeError
-      nil
+      value = raw.to_f
+      value.finite? && value.positive? ? raw : nil
     end
 
     def parse_port(value)
