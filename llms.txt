@@ -1,0 +1,49 @@
+# E2E on Rails
+
+> The Rails test bridge for Cypress and Playwright. E2E on Rails mounts a test-only Rack middleware so browser tests can run Rails app commands, FactoryBot factories, named scenarios, Devise login, email inspection, and VCR cassettes against a real Rails server. Install the 1.x gem as `cypress-on-rails` (thin alias gem `e2e_on_rails` available since v1.21.0; Ruby module `CypressOnRails` through 1.x).
+
+Canonical docs live at https://e2eonrails.com. Per ADR-0002, this index targets https://e2eonrails.com/llms.txt (docs-site publication tracked in #230) with this canonical copy maintained at the repository root. AI coding agents working inside a host Rails app should start with the Agent User Guide below.
+
+## Start Here
+
+- [Agent User Guide](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/AGENTS_USER_GUIDE.md): End-to-end host-app guide for AI coding agents — detection, generator flags, post-v1.20 layout, state seeding, headless single-spec runs, middleware error decoding, and security rails.
+- [README](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/README.md): Overview, quick start, installation, security model, server hooks, and `before_request` reference.
+- [Introduction](https://e2eonrails.com/docs/introduction): High-level overview of E2E on Rails and the 1.x `cypress-on-rails` package name.
+- [Getting Started](https://e2eonrails.com/docs/getting-started): Installing `cypress-on-rails` and generating Cypress or Playwright support.
+
+## Test Runners
+
+- [Playwright](https://e2eonrails.com/docs/playwright): Generating and running Playwright tests with shared Rails app commands.
+- [Complete Playwright Guide](https://e2eonrails.com/docs/PLAYWRIGHT_GUIDE): Configuration, `BASE_URL` handling, helpers, CI setup, and Cypress-to-Playwright migration table.
+- [Cypress](https://e2eonrails.com/docs/cypress): Generating and running Cypress tests with Rails state helpers.
+
+## Rails Test State
+
+- [App Commands](https://e2eonrails.com/docs/app-commands): Writing Ruby files under `app_commands/` invoked via `cy.app` / `app`.
+- [FactoryBot](https://e2eonrails.com/docs/factory-bot): Creating test records from browser tests with `cy.appFactories` / `appFactories`.
+- [FactoryBot Associations](https://e2eonrails.com/docs/factory_bot_associations): Patterns for seeding associated models from browser tests.
+- [Scenarios](https://e2eonrails.com/docs/scenarios): Reusable named state-setup scripts under `app_commands/scenarios/`.
+- [Fixtures](https://e2eonrails.com/docs/fixtures): Loading Rails fixtures for baseline E2E data.
+
+## Guides
+
+- [Environments and Code Reloading](https://e2eonrails.com/docs/ENVIRONMENTS): Running the test server in `RAILS_ENV=test` with code reloading enabled vs. development mode.
+- [VCR Integration Guide](https://e2eonrails.com/docs/VCR_GUIDE): Recording and replaying external HTTP and GraphQL interactions with insert/eject or `use_cassette` middleware.
+- [Authentication (`forceLogin`)](https://e2eonrails.com/docs/authentication): Signing Devise users in directly via `cy.forceLogin` / `forceLogin`.
+- [Checking Sent Emails (`appEmails`)](https://e2eonrails.com/docs/emails): Reading and clearing `ActionMailer::Base.deliveries` from Cypress and Playwright tests.
+- [Profiling Slow Test Setup](https://e2eonrails.com/docs/profiling): Opt-in `CYPRESS_ON_RAILS_PROFILE=1` timing breakdown and `cypress:profile_report`.
+- [Streamed and Multi-process Applications](https://e2eonrails.com/docs/STREAMING_AND_MULTI_PROCESS_APPS): Suite-scoped Rails plus auxiliary SSR/RSC renderer lifecycles and streaming assertions.
+- [Best Practices](https://e2eonrails.com/docs/BEST_PRACTICES): Directory structure, data management, MySQL reset optimization, CI configs, and security patterns.
+- [Troubleshooting](https://e2eonrails.com/docs/TROUBLESHOOTING): Fixes for VCR routes, database resets, authentication, and server startup issues.
+
+## Migration
+
+- [Migrating from cypress-rails](https://e2eonrails.com/docs/migration/from-cypress-rails): Moving an existing `testdouble/cypress-rails` suite to `cypress-on-rails` (env vars, hooks, state reset differences).
+- [Already using cypress-on-rails?](https://e2eonrails.com/docs/migration/from-cypress-on-rails): Explains the E2E on Rails public rebrand and confirms 1.x Gemfiles stay on `cypress-on-rails`.
+
+## Optional
+
+- [Security Model](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/README.md#security-model): Arbitrary Ruby execution warning, `!Rails.env.production?` default, and `middleware_token` (`X-Cypress-On-Rails-Token`).
+- [Contributor Agent Instructions](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/AGENTS.md): Instructions for coding agents contributing to the gem repository itself.
+- [Canonical Vocabulary](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/CONTEXT.md): Naming decisions (ADR-0001, ADR-0002) and core domain terms.
+- [Changelog](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/CHANGELOG.md): Release history and breaking-change notes (including the v1.20.0 install-folder layout).
