@@ -4,7 +4,7 @@ This guide addresses common issues and questions when using cypress-playwright-o
 
 ## First Step: Run the Doctor Task
 
-Before debugging manually, run the built-in diagnostic task against the test environment (the same `RAILS_ENV=test` used by the managed server):
+Before debugging manually, run the built-in diagnostic task against the test environment (the same `RAILS_ENV=test` and `CYPRESS=1` used by the managed server; manually started servers must pass `RAILS_ENV=test CYPRESS=1 bin/rails server` if your initializer checks `ENV['CYPRESS']`):
 
 ```bash
 RAILS_ENV=test bin/rails cypress_on_rails:doctor

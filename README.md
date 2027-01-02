@@ -955,7 +955,7 @@ RAILS_ENV=test DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
 RAILS_ENV=test bin/rails cypress_on_rails:doctor -- --json
 ```
 
-It checks the initializer, mounted middleware (including production safety), `install_folder` layout (including pre-1.20.0 migration hints), VCR middleware consistency, server bootability and readiness, Cypress/Playwright binary versions, and `transactional_server` with multi-threaded Puma. See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed fixes.
+It checks the initializer, mounted middleware (including production safety), `install_folder` layout (including pre-1.20.0 migration hints), VCR middleware consistency, server bootability and readiness, Cypress/Playwright binary versions, and `transactional_server` with multi-threaded Puma. Outside production, the task sets `CYPRESS=1` during boot to match the managed test server (manually started servers must pass `RAILS_ENV=test CYPRESS=1 bin/rails server` if your initializer checks `ENV['CYPRESS']`). See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed fixes.
 
 ## Contributing
 

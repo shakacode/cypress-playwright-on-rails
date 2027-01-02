@@ -905,7 +905,7 @@ RSpec.describe CypressOnRails::Doctor do
       doctor = instance_double(described_class, run: [], report: 'OK', healthy?: true, exit_code: 0)
       allow(described_class).to receive(:new).with(boot_error: nil).and_return(doctor)
 
-      [['test', nil], ['production', nil], %w[test 0]].each do |rails_env, cypress|
+      [['test', nil], ['test', ''], ['production', nil], %w[test 0]].each do |rails_env, cypress|
         with_env('CYPRESS' => cypress, 'RAILS_ENV' => rails_env) do
           with_fresh_rake_app(env_action) { expect { Rake::Task['cypress_on_rails:doctor'].invoke }.to output("OK\n").to_stdout }
           after_env << ENV.fetch('CYPRESS', nil)
@@ -913,8 +913,8 @@ RSpec.describe CypressOnRails::Doctor do
       end
 
       aggregate_failures do
-        expect(observed).to eq(['1', nil, '0'])
-        expect(after_env).to eq([nil, nil, '0'])
+        expect(observed).to eq(['1', '1', nil, '0'])
+        expect(after_env).to eq([nil, '', nil, '0'])
       end
     end
 
