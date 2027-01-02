@@ -307,7 +307,10 @@ RSpec.describe CypressOnRails::Doctor do
       write_app_file('test/app_commands/vcr_custom.rb', "VCR.configure { |c| c.hook_into :webmock }\n")
       write_app_file('test/test_helper.rb', "VCR.configure { |c| c.cassette_library_dir = 'test/vcr' }\n")
       write_app_file('test/playwright/support/on-rails.js', "const appVcrInsertCassette = () => '/__e2e__/vcr/insert'\n")
-      write_app_file('test/cypress/e2e/home.cy.js', "// cy.vcr_insert_cassette('ignored')\ncy.app('vcr', { name: 'a' })\n")
+      write_app_file(
+        'test/cypress/e2e/home.cy.js',
+        "// cy.vcr_insert_cassette('ignored')\ncy.app('vcr_insert_cassette', { name: 'a' })\ncy.vcrInsert('a')\n"
+      )
 
       result = check_result(build_doctor, :vcr)
       expect(result).to be_ok
@@ -439,7 +442,10 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor, :server).message).to include("must start with '/'")
     end
 
-    it 'fails for blank host, blank port, blank readiness path, or socket EPERM errors' do
+    it 'fails for nil/blank host, blank port, blank readiness path, or socket EPERM errors' do
+      config.server_host = nil
+      expect(check_result(build_doctor, :server)).to be_fail
+
       config.server_host = ''
       expect(check_result(build_doctor, :server)).to be_fail
 

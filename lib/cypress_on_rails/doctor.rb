@@ -91,14 +91,13 @@ class CypressOnRails::Doctor
     E2E_SUBDIRS = %w[cypress playwright e2e].freeze
 
     INSERT_EJECT_PATTERN = %r{
-      \bvcr_insert_cassette\b | \bvcr_eject_cassette\b |
-      \bappVcrInsertCassette\b | \bappVcrEjectCassette\b |
+      \.vcr_(?:insert|eject)_cassette\b |
+      \bappVcr(?:Insert|Eject)Cassette\s*\( |
       /__e2e__/vcr/(?:insert|eject) | /__cypress__/vcr/(?:insert|eject)
     }x
 
     GENERIC_VCR_PATTERN = %r{
-      cypress-on-rails/support(?:/index)? |
-      \bcy\.vcr\w*\b
+      cypress-on-rails/support(?:/index)?
     }x
 
     def initialize(install_path:, app_root:)
@@ -356,7 +355,7 @@ class CypressOnRails::Doctor
       return bin_warning if bin_status == :fail
 
       host = server_host
-      return invalid_host_result(host) if host.empty?
+      return invalid_host_result(@configuration.server_host) if host.empty?
 
       raw_port, source = configured_server_port
       path = server_readiness_path
@@ -527,7 +526,7 @@ class CypressOnRails::Doctor
     end
 
     def server_host
-      @configuration.server_host.nil? ? 'localhost' : @configuration.server_host.to_s.strip
+      @configuration.server_host.to_s.strip
     end
 
     def configured_server_port
