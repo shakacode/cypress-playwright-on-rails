@@ -1099,6 +1099,23 @@ RSpec.describe CypressOnRails::Server do
       expect(ENV.fetch('CYPRESS', nil)).to be_nil
     end
 
+    it 'does not roll back a caller transaction when startup fails before opening its own transaction' do
+      connection = double('ActiveRecordConnection', transaction_open?: true)
+      allow(connection).to receive(:begin_transaction)
+      allow(connection).to receive(:rollback_transaction)
+      stub_const('ActiveRecord::Base', double('ActiveRecord::Base', connection: connection))
+      allow(CypressOnRails.configuration).to receive(:after_server_start).and_return(-> { raise 'after_start failed' })
+      spawn_live_child
+      allow(server).to receive(:server_responding?).and_return(true)
+
+      expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'after_start failed')
+
+      expect(connection).not_to have_received(:begin_transaction)
+      expect(connection).not_to have_received(:rollback_transaction)
+      expect(server.send(:process_group_exists?)).to be(false)
+      expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
     it 'rejects reentrant calls on the same instance without losing ownership of the running server' do
       spawn_live_child
       allow(server).to receive(:server_responding?).and_return(true)

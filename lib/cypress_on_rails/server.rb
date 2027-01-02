@@ -66,7 +66,7 @@ module CypressOnRails
 
       @server_running = true
       config = CypressOnRails.configuration
-      started = env_set = false
+      started = env_set = transaction_started = false
       timeout_result, stop_result, result = nil
       begin
         run_hook(config.before_server_start)
@@ -81,12 +81,13 @@ module CypressOnRails
           puts "Rails server started on #{base_url}"
           if @transactional && defined?(ActiveRecord::Base)
             ActiveRecord::Base.connection.begin_transaction(joinable: false)
+            transaction_started = true
             run_hook(config.after_transaction_start)
           end
           result = yield Info.new(host: host, port: port, pid: @server_pid, pgid: @server_pgid, base_url: base_url).freeze
         end
       ensure
-        stop_result = teardown_server(config, started: started, env_set: env_set)
+        stop_result = teardown_server(config, started: started, env_set: env_set, transaction_started: transaction_started)
       end
 
       raise server_start_timeout_failure(timeout_result[:timeout], timeout_result[:status], stop_result) if timeout_result
@@ -143,9 +144,7 @@ module CypressOnRails
     end
 
     def acquire_available_port
-      port = detect_free_port
-      confirm_port_available(port)
-      port
+      detect_free_port.tap { |port| confirm_port_available(port) }
     end
 
     def detect_free_port
@@ -162,7 +161,7 @@ module CypressOnRails
       socket.close
     end
 
-    def teardown_server(config, started:, env_set:)
+    def teardown_server(config, started:, env_set:, transaction_started:)
       stop_result = nil
       begin
         return nil unless started
@@ -170,7 +169,7 @@ module CypressOnRails
         begin
           run_hook(config.before_server_stop)
         ensure
-          ActiveRecord::Base.connection.rollback_transaction if @transactional && defined?(ActiveRecord::Base) && ActiveRecord::Base.connection.transaction_open?
+          ActiveRecord::Base.connection.rollback_transaction if transaction_started && ActiveRecord::Base.connection.transaction_open?
         end
       ensure
         # @server_pid rather than the first pid: a bind-race retry respawns.
