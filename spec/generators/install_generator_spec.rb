@@ -45,7 +45,7 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
     end
 
     # Bundler loads version.rb alone for path: and git: gems outside the current groups.
-    it 'creates an initializer that is skipped when only VERSION is loaded' do
+    it 'creates an initializer that is skipped when the gem is absent or only VERSION is loaded' do
       initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
       logger = Logger.new(File::NULL)
       stub_const('Rails', double(env: double(production?: false), logger: logger))
@@ -56,6 +56,9 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
       )
 
       stub_const('CypressOnRails', Module.new { const_set(:VERSION, '1.0.0') })
+      expect { load initializer_path }.not_to raise_error
+
+      hide_const('CypressOnRails')
       expect { load initializer_path }.not_to raise_error
     end
 

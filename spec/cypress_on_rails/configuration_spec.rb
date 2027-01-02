@@ -273,10 +273,6 @@ RSpec.describe CypressOnRails::Configuration do
         CypressOnRails.configure { |config| config.use_middleware = true }
 
         expect(configuration.use_middleware?).to eq(true)
-
-        hide_const('Rails')
-        stub_const('ENV', { 'RACK_ENV' => 'production' })
-        expect(configuration.use_middleware?).to eq(true)
       end
 
       it 'stays disabled outside of production' do
@@ -284,9 +280,18 @@ RSpec.describe CypressOnRails::Configuration do
         CypressOnRails.configure { |config| config.use_middleware = false }
 
         expect(configuration.use_middleware?).to eq(false)
+      end
 
+      it 'wins without Rails too' do
         hide_const('Rails')
-        expect(configuration.use_middleware?).to eq(false)
+
+        { 'production' => true, 'development' => false }.each do |env, value|
+          stub_const('ENV', { 'RACK_ENV' => env })
+          fresh = described_class.new
+          fresh.use_middleware = value
+
+          expect(fresh.use_middleware?).to eq(value)
+        end
       end
     end
   end
