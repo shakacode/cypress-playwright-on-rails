@@ -30,7 +30,7 @@ module CypressOnRails
     attr_accessor :profiler_folder
 
     # Hooks are user-supplied callables. `before_request` runs inside the
-    # middleware; the rest run around the rake-task server lifecycle.
+    # middleware; the rest run around the managed server's lifecycle.
     HOOKS = %i[
       before_request
       before_server_start

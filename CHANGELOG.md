@@ -15,7 +15,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - **Middleware off in production without Rails**: `use_middleware?` now defaults to `false` when `RACK_ENV` or `RAILS_ENV` is `production` and there is no Rails environment. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 
 ### Fixed
-- **Cleanup when a hook fails**: If `before_server_stop` raises, the transaction is still rolled back and the server still stops. A transaction your app opened is no longer rolled back. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
+- **Cleanup when a hook fails**: If `before_server_stop` raises, the transaction is still rolled back and the server still stops. If startup fails early, a transaction your app had already opened is left alone. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 - **Production boot with a `path:` or `git:` gem**: The generated initializer no longer raises `NoMethodError` in production when the gem is only in the `:development` and `:test` groups. In an existing app, change its first line to `if defined?(CypressOnRails) && CypressOnRails.respond_to?(:configure)`. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 
 ## [1.22.0] - 2026-12-24

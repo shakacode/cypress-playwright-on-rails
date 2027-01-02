@@ -795,8 +795,9 @@ CypressOnRails::Server.new(transactional: false).with_server do |info|
 end
 ```
 
-- Without `transactional: false`, the block runs in a transaction that is rolled back at the
-  end. The server can't see rows the block creates, and on SQLite its own writes can fail.
+- By default, when ActiveRecord is loaded, the block runs in a transaction that is rolled back
+  at the end. The server can't see rows the block creates, and on SQLite its own writes can
+  fail. `transactional: false` turns this off.
 - `RAILS_ENV` becomes `test` if it was unset, and stays set. `CYPRESS` is set for the block
   and removed afterwards.
 

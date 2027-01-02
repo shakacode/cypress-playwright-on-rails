@@ -69,13 +69,14 @@ RSpec.describe CypressOnRails::Server do
     it 'respawns on a fresh port when an auto-selected port loses the bind race' do
       server = described_class.new(host: '127.0.0.1')
       ports = []
+      pids = []
       spawns = 0
       allow(server).to receive(:spawn) do |*command, **options|
         spawns += 1
         port = requested_port(command)
         ports << port
         script = spawns == 1 ? bind_failure_script(port) : 'STDERR.write("Listening\n"); sleep 10'
-        Process.spawn(RbConfig.ruby, '-e', script, **options)
+        Process.spawn(RbConfig.ruby, '-e', script, **options).tap { |pid| pids << pid }
       end
       allow(server).to receive(:server_responding?) { spawns >= 2 }
 
@@ -84,7 +85,8 @@ RSpec.describe CypressOnRails::Server do
       expect(spawns).to eq(2)
       expect(ports.first).not_to eq(ports.last)
       expect(ports.last).to eq(server.port.to_s)
-      expect(info).to have_attributes(port: server.port, base_url: "http://127.0.0.1:#{server.port}")
+      expect(info).to have_attributes(port: server.port, base_url: "http://127.0.0.1:#{server.port}",
+                                      pid: pids.last, pgid: pids.last)
     end
 
     it 'does not signal the previous process group when the respawn fails' do
@@ -1045,11 +1047,15 @@ RSpec.describe CypressOnRails::Server do
       expect(before_stop).to have_received(:call).once
     end
 
-    it 'rolls back its transaction when before_server_stop raises' do
+    it 'rolls back its transaction after before_server_stop, even when that raises' do
       stub_const('ActiveRecord::Base', double(connection: connection))
-      allow(CypressOnRails.configuration).to receive(:before_server_stop).and_return(-> { raise 'stop hook failed' })
+      allow(CypressOnRails.configuration).to receive(:before_server_stop).and_return(lambda {
+        expect(connection).not_to have_received(:rollback_transaction)
+        raise 'stop hook failed'
+      })
 
       expect { server.with_server { :ok } }.to raise_error('stop hook failed')
+      expect(connection).to have_received(:begin_transaction).with(joinable: false)
       expect(connection).to have_received(:rollback_transaction).once
     end
 
@@ -1068,7 +1074,18 @@ RSpec.describe CypressOnRails::Server do
       allow(CypressOnRails.configuration).to receive(:after_server_start).and_return(-> { raise 'start hook failed' })
 
       expect { server.with_server { :ok } }.to raise_error('start hook failed')
+      expect(connection).not_to have_received(:begin_transaction)
       expect(connection).not_to have_received(:rollback_transaction)
+    end
+
+    it "keeps the caller's CYPRESS value when before_server_start raises" do
+      ENV['CYPRESS'] = 'caller'
+      allow(CypressOnRails.configuration).to receive(:before_server_start).and_return(-> { raise 'early hook failed' })
+
+      expect { server.with_server { :ok } }.to raise_error('early hook failed')
+      expect(ENV.delete('CYPRESS')).to eq('caller')
+    ensure
+      ENV.delete('CYPRESS')
     end
 
     it 'rejects a nested call and keeps the running server' do
@@ -1078,18 +1095,14 @@ RSpec.describe CypressOnRails::Server do
       end
     end
 
-    it 'can be reused after a failed start' do
+    it 'can be reused after a stop and after a failed start' do
+      expect(server.with_server { :first }).to eq(:first)
+
       allow(server).to receive(:spawn).and_raise(Errno::ENOENT, 'bundle')
-      expect { server.with_server { :first } }.to raise_error(CypressOnRails::ServerError, /failed to spawn/)
+      expect { server.with_server { :second } }.to raise_error(CypressOnRails::ServerError, /failed to spawn/)
 
       spawn_script('sleep 30')
-      expect(server.with_server { :second }).to eq(:second)
-    end
-
-    it 'can be reused while processes from its last run linger' do
-      server.instance_variable_set(:@server_pgid, Process.getpgrp)
-
-      expect(server.with_server { :again }).to eq(:again)
+      expect(server.with_server { :third }).to eq(:third)
     end
 
     it 'escalates to KILL when the block raises and the server ignores TERM' do

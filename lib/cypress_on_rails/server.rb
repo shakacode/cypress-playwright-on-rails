@@ -141,12 +141,12 @@ module CypressOnRails
       run_hook(config.before_server_start)
 
       ENV['CYPRESS'] = '1'
+      env_set = true
       ENV['RAILS_ENV'] ||= 'test'
 
       spawn_server
 
-      transaction_started = false
-      timeout_result = stop_result = result = nil
+      timeout_result = stop_result = result = transaction_started = nil
       begin
         timeout_result = wait_for_server_with_bind_retry
         unless timeout_result
@@ -175,7 +175,7 @@ module CypressOnRails
 
       result
     ensure
-      ENV.delete('CYPRESS')
+      ENV.delete('CYPRESS') if env_set
       @server_running = false
     end
 

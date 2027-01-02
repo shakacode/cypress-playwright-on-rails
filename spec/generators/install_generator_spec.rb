@@ -47,10 +47,13 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
     # Bundler loads version.rb alone for path: and git: gems outside the current groups.
     it 'creates an initializer that is skipped when only VERSION is loaded' do
       initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
-      stub_const('Rails', double(env: double(production?: false), logger: Logger.new(File::NULL)))
+      logger = Logger.new(File::NULL)
+      stub_const('Rails', double(env: double(production?: false), logger: logger))
 
       load initializer_path
-      expect(CypressOnRails.configuration.install_folder).to eq(File.realpath(File.join(destination_root, 'e2e')))
+      expect(CypressOnRails.configuration).to have_attributes(
+        install_folder: File.realpath(File.join(destination_root, 'e2e')), use_middleware?: true, logger: logger
+      )
 
       stub_const('CypressOnRails', Module.new)
       expect { load initializer_path }.not_to raise_error
