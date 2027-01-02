@@ -15,7 +15,6 @@ pre-commit:
       run: ruby script/check_staged_newlines.rb {staged_files}
 
 pre-push:
-  parallel: true
   commands:
     rspec:
       run: >-
@@ -23,7 +22,3 @@ pre-push:
         -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES
         bundle exec rspec
       fail_text: "RSpec failed. Fix failing specs before pushing."
-
-    lint:
-      run: bundle exec rake lint check_newlines
-      fail_text: "Lint or newline checks failed. Run 'bundle exec rake lint:fix' or 'bundle exec rake fix_newlines'."

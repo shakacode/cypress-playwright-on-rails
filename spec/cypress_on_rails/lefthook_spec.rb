@@ -31,15 +31,14 @@ RSpec.describe 'Lefthook Git hooks' do
       expect(commands.dig('trailing-newlines', 'run')).to eq('ruby script/check_staged_newlines.rb {staged_files}')
     end
 
-    it 'defines parallel pre-push fast RSpec and lint checks excluding specs_e2e' do
+    it 'defines pre-push fast RSpec excluding specs_e2e and clearing Git hook env vars' do
       pre_push = lefthook_config.fetch('pre-push')
       commands = pre_push.fetch('commands')
       rspec_run = commands.dig('rspec', 'run')
 
-      expect(pre_push['parallel']).to be(true)
+      expect(commands.keys).to eq(['rspec'])
       expect(rspec_run).to include('bundle exec rspec', '-u GIT_DIR', '-u GIT_WORK_TREE', '-u GIT_INDEX_FILE')
       expect(rspec_run).not_to include('specs_e2e')
-      expect(commands.dig('lint', 'run')).to eq('bundle exec rake lint check_newlines')
     end
   end
 
@@ -268,11 +267,10 @@ RSpec.describe 'Lefthook Git hooks' do
         FileUtils.mkdir_p(File.join(main_clone, 'script'))
         FileUtils.mkdir_p(File.join(main_clone, 'rakelib'))
         FileUtils.mkdir_p(File.join(main_clone, 'spec'))
-        %w[.gitignore lefthook.yml Rakefile .rubocop.yml .rubocop_todo.yml].each do |file|
+        %w[.gitignore lefthook.yml .rubocop.yml .rubocop_todo.yml].each do |file|
           FileUtils.cp(File.join(project_root, file), File.join(main_clone, file))
         end
         FileUtils.cp(newline_script_path, File.join(main_clone, 'script/check_staged_newlines.rb'))
-        FileUtils.cp(File.join(project_root, 'rakelib/lint.rake'), File.join(main_clone, 'rakelib/lint.rake'))
         FileUtils.cp(File.join(project_root, 'rakelib/newline_checker.rb'), File.join(main_clone, 'rakelib/newline_checker.rb'))
         File.write(File.join(main_clone, '.rspec'), "--require #{File.join(project_root, 'spec/spec_helper')}\n")
         File.write(File.join(main_clone, 'spec/dir_git_isolation_spec.rb'), git_isolation_spec_source)

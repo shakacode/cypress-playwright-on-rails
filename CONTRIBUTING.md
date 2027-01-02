@@ -15,7 +15,7 @@ Useful Rake tasks:
 - `bundle exec rake` (or `bundle exec rspec`) — run the gem RSpec suite under `spec/` (excludes `specs_e2e/`)
 - `bundle exec rake lint` — run RuboCop
 - `bundle exec rake lint:fix` — auto-fix RuboCop offenses
-- `bundle exec rake check_newlines` — verify tracked text files end with a trailing newline
+- `bundle exec rake check_newlines` — verify repository text files in the working tree end with a trailing newline
 - `bundle exec rake fix_newlines` — append missing trailing newlines
 - `bundle exec rake ci` — run all three checks together (specs, RuboCop, and trailing newlines)
 
@@ -57,12 +57,10 @@ remove that backup file after migrating.
   `NewlineChecker` rules as `bundle exec rake check_newlines` and
   `bundle exec rake fix_newlines`.
 
-**`pre-push` (parallel):**
+**`pre-push`:**
 
 - **RSpec**: runs `bundle exec rspec` (the fast gem spec suite under `spec/`,
-  excluding `specs_e2e/`).
-- **Lint & newlines**: runs `bundle exec rake lint check_newlines` across the
-  repository.
+  excluding `specs_e2e/`) with inherited Git hook environment variables cleared.
 
 ### Running, Bypassing, and Uninstalling Hooks
 
