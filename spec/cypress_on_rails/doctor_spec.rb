@@ -301,13 +301,13 @@ RSpec.describe CypressOnRails::Doctor do
   end
 
   describe 'Check 4: VCR consistency' do
-    it 'ignores generated clean.rb, direct Ruby VCR files in test/ or app_commands/, playwright on-rails.js, and comments' do
+    it 'ignores generated clean.rb, Ruby VCR files, cy.app(vcr) commands, playwright on-rails.js, and comments' do
       config.install_folder = File.join(tmp_root, 'test')
       write_app_file('test/e2e_helper.rb', "# helper\n")
       write_app_file('test/app_commands/vcr_custom.rb', "VCR.configure { |c| c.hook_into :webmock }\n")
       write_app_file('test/test_helper.rb', "VCR.configure { |c| c.cassette_library_dir = 'test/vcr' }\n")
       write_app_file('test/playwright/support/on-rails.js', "const appVcrInsertCassette = () => '/__e2e__/vcr/insert'\n")
-      write_app_file('test/cypress/e2e/home.cy.js', "// cy.vcr_insert_cassette('ignored')\ncy.visit('/')\n")
+      write_app_file('test/cypress/e2e/home.cy.js', "// cy.vcr_insert_cassette('ignored')\ncy.app('vcr', { name: 'a' })\n")
 
       result = check_result(build_doctor, :vcr)
       expect(result).to be_ok
@@ -439,15 +439,15 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor, :server).message).to include("must start with '/'")
     end
 
-    it 'fails for blank CYPRESS_RAILS_PORT, blank readiness path, invalid port, or socket EPERM errors' do
+    it 'fails for blank host, blank port, blank readiness path, or socket EPERM errors' do
+      config.server_host = ''
+      expect(check_result(build_doctor, :server)).to be_fail
+
+      config.server_host = 'localhost'
       config.server_port = ''
       expect(check_result(build_doctor, :server)).to be_fail
 
       config.server_port = nil
-      config.server_readiness_path = nil
-      expect(check_result(build_doctor(env: { 'CYPRESS_RAILS_PORT' => '' }), :server)).to be_fail
-      expect(check_result(build_doctor(env: { 'CYPRESS_RAILS_READINESS_PATH' => '' }), :server)).to be_fail
-
       config.server_readiness_path = ''
       expect(check_result(build_doctor, :server)).to be_fail
 
@@ -457,6 +457,19 @@ RSpec.describe CypressOnRails::Doctor do
       doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
                                    middleware_stack: [CypressOnRails::Middleware], env: {})
       expect(check_result(doctor, :server).message).to include('Errno::EPERM')
+    end
+
+    it 'matches Server by using configuration values rather than re-reading env vars when nil' do
+      config.server_port = nil
+      config.server_readiness_path = nil
+      doctor = build_doctor(env: { 'CYPRESS_RAILS_PORT' => '3000', 'CYPRESS_RAILS_READINESS_PATH' => 'bad' })
+      result = check_result(doctor, :server)
+
+      aggregate_failures do
+        expect(result).to be_ok
+        expect(result.details[:port]).to be_nil
+        expect(result.details[:readiness_path]).to eq('/')
+      end
     end
 
     it 'falls through to bind_check and passes when Socket.tcp raises Errno::EADDRNOTAVAIL on a free port' do
@@ -471,8 +484,9 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(doctor, :server)).to be_ok
     end
 
-    it 'passes when CYPRESS_RAILS_PORT is set and free, and fails for invalid ports or bind errors' do
-      expect(check_result(build_doctor(env: { 'CYPRESS_RAILS_PORT' => '5017' }), :server)).to be_ok
+    it 'passes when server_port is configured and free, and fails for invalid ports or bind errors' do
+      config.server_port = '5017'
+      expect(check_result(build_doctor, :server)).to be_ok
 
       config.server_port = 'not-a-port'
       expect(check_result(build_doctor, :server)).to be_fail
@@ -770,15 +784,37 @@ RSpec.describe CypressOnRails::Doctor do
         load #{rake_path.inspect}
         Rake::Task['cypress_on_rails:doctor'].invoke
       RUBY
-      stdout, stderr, status = Open3.capture3({ 'RAILS_ENV' => 'test', 'DOCTOR_JSON' => '1' },
-                                              RbConfig.ruby, '-I', File.expand_path('../../lib', __dir__),
-                                              '-e', script, chdir: tmp_root)
+      stdout, _stderr, status = Open3.capture3({ 'RAILS_ENV' => 'test', 'DOCTOR_JSON' => '1' }, RbConfig.ruby,
+                                               '-I', File.expand_path('../../lib', __dir__), '-e', script, chdir: tmp_root)
+      parsed = JSON.parse(stdout)
+      statuses = parsed['checks'].to_h { |check| [check['id'], check['status']] }
+      aggregate_failures do
+        expect(status.exitstatus).to eq(1)
+        expect(parsed['ok']).to be(false)
+        expect(statuses.slice('initializer', 'install_folder', 'vcr')).to eq(
+          'initializer' => 'fail', 'install_folder' => 'warn', 'vcr' => 'warn'
+        )
+      end
+    end
+
+    it 'emits valid JSON and exits 1 when CypressOnRails.configuration raises on invalid env var' do
+      rake_path = File.expand_path('../../lib/tasks/cypress_on_rails.rake', __dir__)
+      script = <<~RUBY
+        require 'rake'
+        Rake.application = Rake::Application.new
+        Rake::Task.define_task(:environment) { require 'cypress_on_rails/configuration'; CypressOnRails.configuration }
+        load #{rake_path.inspect}
+        Rake::Task['cypress_on_rails:doctor'].invoke
+      RUBY
+      env = { 'RAILS_ENV' => 'test', 'DOCTOR_JSON' => '1', 'CYPRESS_RAILS_SHUTDOWN_TIMEOUT' => 'abc' }
+      stdout, _stderr, status = Open3.capture3(env, RbConfig.ruby, '-I', File.expand_path('../../lib', __dir__),
+                                               '-e', script, chdir: tmp_root)
       parsed = JSON.parse(stdout)
       aggregate_failures do
         expect(status.exitstatus).to eq(1)
         expect(parsed['ok']).to be(false)
-        expect(parsed['checks'].find { |check| check['id'] == 'initializer' }['status']).to eq('fail')
-        expect(stderr).to include('NOISE')
+        expect(parsed['checks'].size).to eq(7)
+        expect(parsed['checks'].find { |check| check['id'] == 'server' }['message']).to include('ArgumentError')
       end
     end
   end

@@ -98,7 +98,7 @@ class CypressOnRails::Doctor
 
     GENERIC_VCR_PATTERN = %r{
       cypress-on-rails/support(?:/index)? |
-      \bcy\.vcr\w*\b | \bapp\(\s*['"]vcr['"]
+      \bcy\.vcr\w*\b
     }x
 
     def initialize(install_path:, app_root:)
@@ -192,6 +192,7 @@ class CypressOnRails::Doctor
       }
 
       return both_middlewares_failure(details) if use_insert && use_cassette
+      return boot_blocked_warning(details) if @boot_error
       return insert_eject_mismatch(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
       return missing_generic_vcr(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
 
@@ -211,6 +212,12 @@ class CypressOnRails::Doctor
 
     def result(status, message, fix: nil, details: {})
       Result.new(id: :vcr, name: 'VCR consistency', status: status, message: message, fix: fix, details: details)
+    end
+
+    def boot_blocked_warning(details)
+      result(:warn, 'Not verified: Rails failed to boot before configuration completed',
+             fix: 'Fix the boot error reported above and re-run `RAILS_ENV=test bin/rails cypress_on_rails:doctor`.',
+             details: details.merge(boot_error: @boot_error.class.name))
     end
 
     def generated_example_warning(details, example_files, use_cassette: false)
@@ -349,6 +356,8 @@ class CypressOnRails::Doctor
       return bin_warning if bin_status == :fail
 
       host = server_host
+      return invalid_host_result(host) if host.empty?
+
       raw_port, source = configured_server_port
       path = server_readiness_path
       return invalid_readiness_path_result(host, path) unless path.start_with?('/')
@@ -408,6 +417,12 @@ class CypressOnRails::Doctor
         candidate = File.join(dir, 'bundle')
         File.file?(candidate) && File.executable?(candidate)
       end
+    end
+
+    def invalid_host_result(host)
+      result(:fail, "Configured server_host #{host.inspect} is blank",
+             fix: 'Set `c.server_host` (or `CYPRESS_RAILS_HOST`) to a non-empty host such as `localhost`.',
+             details: { host: host })
     end
 
     def invalid_readiness_path_result(host, path)
@@ -512,21 +527,17 @@ class CypressOnRails::Doctor
     end
 
     def server_host
-      present_str(@configuration.server_host) || present_str(@env['CYPRESS_RAILS_HOST']) || 'localhost'
+      @configuration.server_host.nil? ? 'localhost' : @configuration.server_host.to_s.strip
     end
 
     def configured_server_port
       return [@configuration.server_port, 'config.server_port'] unless @configuration.server_port.nil?
-      return [@env['CYPRESS_RAILS_PORT'], 'CYPRESS_RAILS_PORT'] if @env.key?('CYPRESS_RAILS_PORT') && !@env['CYPRESS_RAILS_PORT'].nil?
 
       [nil, 'auto']
     end
 
     def server_readiness_path
-      return @configuration.server_readiness_path.to_s unless @configuration.server_readiness_path.nil?
-      return @env['CYPRESS_RAILS_READINESS_PATH'].to_s if @env.key?('CYPRESS_RAILS_READINESS_PATH') && !@env['CYPRESS_RAILS_READINESS_PATH'].nil?
-
-      '/'
+      @configuration.server_readiness_path.nil? ? '/' : @configuration.server_readiness_path.to_s
     end
 
     def server_readiness_timeout
@@ -539,11 +550,6 @@ class CypressOnRails::Doctor
 
       port = value.to_i
       (1..65_535).cover?(port) ? port : nil
-    end
-
-    def present_str(value)
-      str = value.to_s.strip
-      str.empty? ? nil : str
     end
   end
 
@@ -890,9 +896,93 @@ class CypressOnRails::Doctor
     end
   end
 
+  # Evaluates transactional_server compatibility with configured Puma thread counts.
+  class PumaChecker
+    FIX = 'Set `c.transactional_server = false` in config/initializers/cypress_on_rails.rb and reset state ' \
+          "between tests (for example `cy.app('clean')`)."
+
+    def initialize(app_root:, configuration:, rails_env:, env:)
+      @app_root = app_root
+      @configuration = configuration
+      @rails_env = rails_env
+      @env = env
+    end
+
+    def call
+      return result(:ok, 'transactional_server is disabled', details: { transactional_server: false }) unless @configuration.transactional_server
+
+      puma_path = puma_config_path
+      unless puma_path
+        return result(:warn,
+                      'transactional_server is enabled and no config/puma.rb caps threads ' \
+                      '(Puma defaults to up to 5 threads on MRI)',
+                      fix: FIX, details: { transactional_server: true, puma_config: nil, max_threads: 'default' })
+      end
+
+      evaluate_puma_threads(puma_path)
+    rescue SystemCallError => e
+      result(:warn,
+             "Could not read #{CypressOnRails::Doctor.display_path(puma_path, @app_root)}: " \
+             "#{CypressOnRails::Doctor.first_line(e.message)}",
+             fix: FIX)
+    end
+
+    private
+
+    def result(status, message, fix: nil, details: {})
+      Result.new(id: :transactional_puma, name: 'Transactional server & Puma', status: status, message: message,
+                 fix: fix, details: details)
+    end
+
+    def puma_config_path
+      [File.join(@app_root, 'config', 'puma', "#{@rails_env}.rb"),
+       File.join(@app_root, 'config', 'puma.rb')].find { |path| File.file?(path) }
+    end
+
+    def evaluate_puma_threads(puma_path)
+      shown = CypressOnRails::Doctor.display_path(puma_path, @app_root)
+      max_threads = PumaThreadsParser.new(env: @env).max_threads(File.read(puma_path, encoding: 'UTF-8'))
+      details = { transactional_server: true, puma_config: shown, max_threads: max_threads }
+
+      if max_threads == :indeterminate
+        return result(:warn,
+                      "transactional_server is enabled and #{shown} configures a dynamic thread maximum " \
+                      'that could not be statically verified',
+                      fix: FIX, details: details.merge(max_threads: 'indeterminate'))
+      end
+
+      if max_threads.nil?
+        return result(:warn,
+                      "transactional_server is enabled and #{shown} does not set threads " \
+                      '(Puma defaults to up to 5 threads on MRI)',
+                      fix: FIX, details: details.merge(max_threads: 'default'))
+      end
+
+      if max_threads > 1
+        return result(:warn,
+                      "transactional_server is enabled while #{shown} configures up to #{max_threads} threads " \
+                      '(concurrent Puma threads share database state; transactional_server does not isolate ' \
+                      'server-process writes)',
+                      fix: FIX, details: details)
+      end
+
+      result(:ok, "transactional_server is enabled and #{shown} configures #{max_threads} thread", details: details)
+    end
+  end
+
+  FallbackConfiguration = Struct.new(
+    :install_folder, :server_host, :server_port, :server_readiness_path,
+    :server_readiness_timeout, :transactional_server,
+    keyword_init: true
+  ) do
+    def use_middleware? = false
+    def use_vcr_middleware? = false
+    def use_vcr_use_cassette_middleware? = false
+  end
+
   def initialize(
     app_root: nil,
-    configuration: CypressOnRails.configuration,
+    configuration: AUTO_DETECT,
     rails_env: nil,
     middleware_stack: AUTO_DETECT,
     env: ENV,
@@ -900,23 +990,23 @@ class CypressOnRails::Doctor
   )
     @env = env || {}
     @app_root = File.expand_path((app_root || default_app_root).to_s)
-    @configuration = configuration
+    @boot_error = options[:boot_error]
+    @configuration = resolve_configuration(configuration)
     @rails_env = (rails_env || default_rails_env).to_s
     @middleware_stack = middleware_stack.equal?(AUTO_DETECT) ? default_middleware_stack : middleware_stack
     @probes = options[:probes] || {}
-    @boot_error = options[:boot_error]
     @results = nil
   end
 
   def run
     @results = [
-      check_initializer,
-      check_middleware,
-      check_install_folder,
-      check_vcr,
-      check_server,
-      check_framework,
-      check_transactional_puma
+      safe_check(:initializer, 'Initializer') { check_initializer },
+      safe_check(:middleware, 'Middleware') { check_middleware },
+      safe_check(:install_folder, 'Install folder') { check_install_folder },
+      safe_check(:vcr, 'VCR consistency') { check_vcr },
+      safe_check(:server, 'Server bootability') { check_server },
+      safe_check(:framework, 'Framework presence') { check_framework },
+      safe_check(:transactional_puma, 'Transactional server & Puma') { check_transactional_puma }
     ].freeze
   end
 
@@ -1137,6 +1227,8 @@ class CypressOnRails::Doctor
   # --- Check 3: install_folder exists and has post-#201 layout ---
 
   def check_install_folder
+    return boot_blocked_warning(:install_folder, 'Install folder') if @boot_error
+
     install_path = resolved_install_folder
     unless install_path
       return build_result(:install_folder, 'Install folder', :fail, 'install_folder is not configured',
@@ -1339,82 +1431,47 @@ class CypressOnRails::Doctor
   end
 
   def check_framework
+    return boot_blocked_warning(:framework, 'Framework presence') if @boot_error
+
     FrameworkChecker.new(app_root: @app_root, install_path: resolved_install_folder, env: @env).call
   end
 
   # --- Check 7: transactional_server + threaded Puma warning ---
 
   def check_transactional_puma
-    unless @configuration.transactional_server
-      return build_result(:transactional_puma, 'Transactional server & Puma', :ok,
-                          'transactional_server is disabled', details: { transactional_server: false })
-    end
+    return boot_blocked_warning(:transactional_puma, 'Transactional server & Puma') if @boot_error
 
-    puma_path = puma_config_path
-    unless puma_path
-      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                          'transactional_server is enabled and no config/puma.rb caps threads ' \
-                          '(Puma defaults to up to 5 threads on MRI)',
-                          fix: transactional_puma_fix,
-                          details: { transactional_server: true, puma_config: nil, max_threads: 'default' })
-    end
-
-    evaluate_puma_threads(puma_path)
-  rescue SystemCallError => e
-    build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                 "Could not read #{display_path(puma_path)}: #{self.class.first_line(e.message)}",
-                 fix: transactional_puma_fix)
-  end
-
-  def puma_config_path
-    [File.join(@app_root, 'config', 'puma', "#{@rails_env}.rb"),
-     File.join(@app_root, 'config', 'puma.rb')].find { |path| File.file?(path) }
-  end
-
-  def evaluate_puma_threads(puma_path)
-    shown = display_path(puma_path)
-    max_threads = PumaThreadsParser.new(env: @env).max_threads(File.read(puma_path, encoding: 'UTF-8'))
-    details = { transactional_server: true, puma_config: shown, max_threads: max_threads }
-
-    if max_threads == :indeterminate
-      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                          "transactional_server is enabled and #{shown} configures a dynamic thread maximum " \
-                          'that could not be statically verified',
-                          fix: transactional_puma_fix,
-                          details: details.merge(max_threads: 'indeterminate'))
-    end
-
-    if max_threads.nil?
-      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                          "transactional_server is enabled and #{shown} does not set threads " \
-                          '(Puma defaults to up to 5 threads on MRI)',
-                          fix: transactional_puma_fix,
-                          details: details.merge(max_threads: 'default'))
-    end
-
-    if max_threads > 1
-      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                          "transactional_server is enabled while #{shown} configures up to #{max_threads} threads " \
-                          '(concurrent Puma threads share database state; transactional_server does not isolate ' \
-                          'server-process writes)',
-                          fix: transactional_puma_fix,
-                          details: details)
-    end
-
-    build_result(:transactional_puma, 'Transactional server & Puma', :ok,
-                 "transactional_server is enabled and #{shown} configures #{max_threads} thread",
-                 details: details)
-  end
-
-  def transactional_puma_fix
-    'Set `c.transactional_server = false` in config/initializers/cypress_on_rails.rb and reset state ' \
-      "between tests (for example `cy.app('clean')`)."
+    PumaChecker.new(app_root: @app_root, configuration: @configuration, rails_env: @rails_env, env: @env).call
   end
 
   # --- Shared helpers ---
 
   def build_result(id, name, status, message, fix: nil, details: {})
     Result.new(id: id, name: name, status: status, message: message, fix: fix, details: details)
+  end
+
+  def resolve_configuration(configuration)
+    return configuration unless configuration.equal?(AUTO_DETECT)
+
+    CypressOnRails.configuration
+  rescue StandardError => e
+    @boot_error ||= e
+    FallbackConfiguration.new
+  end
+
+  def safe_check(id, name)
+    yield
+  rescue StandardError => e
+    build_result(id, name, :fail, "Unexpected error during check: #{e.class}: #{self.class.first_line(e.message)}",
+                 fix: 'Fix the underlying configuration or file error and re-run ' \
+                      '`RAILS_ENV=test bin/rails cypress_on_rails:doctor`.',
+                 details: { error: e.class.name })
+  end
+
+  def boot_blocked_warning(id, name)
+    build_result(id, name, :warn, 'Not verified: Rails failed to boot before configuration completed',
+                 fix: 'Fix the boot error reported above and re-run `RAILS_ENV=test bin/rails cypress_on_rails:doctor`.',
+                 details: { boot_error: @boot_error.class.name })
   end
 
   def default_app_root
