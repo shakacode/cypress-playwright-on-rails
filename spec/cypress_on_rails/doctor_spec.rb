@@ -4,6 +4,7 @@ require 'spec_helper'
 require 'fileutils'
 require 'json'
 require 'rake'
+require 'socket'
 require 'tmpdir'
 require 'cypress_on_rails/doctor'
 require 'cypress_on_rails/middleware'
@@ -94,8 +95,7 @@ RSpec.describe CypressOnRails::Doctor do
 
   describe 'Check 1: Initializer' do
     it 'passes when config/initializers/cypress_on_rails.rb exists and loads cleanly' do
-      result = check_result(build_doctor, :initializer)
-      expect(result).to be_ok
+      expect(check_result(build_doctor, :initializer)).to be_ok
     end
 
     it 'fails when the initializer is missing' do
@@ -193,21 +193,29 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor, :install_folder)).to be_fail
     end
 
-    it 'fails and suggests CHANGELOG 1.20.0 migration when pre-#201 nested layout is detected' do
+    it 'fails with accurate migration commands for nested e2e_helper, cypress_helper, and partial layouts' do
       FileUtils.rm_rf(File.join(tmp_root, 'e2e'))
-      write_app_file('e2e/cypress/e2e_helper.rb', "# old helper\n")
+      write_app_file('e2e/cypress/cypress_helper.rb', "# old helper\n")
       write_app_file('e2e/cypress/app_commands/clean.rb', "# clean\n")
+      nested_cypress_helper = check_result(build_doctor, :install_folder)
 
-      result = check_result(build_doctor, :install_folder)
+      FileUtils.rm_rf(File.join(tmp_root, 'e2e/cypress/app_commands'))
+      helper_only = check_result(build_doctor, :install_folder)
+
+      FileUtils.rm_f(File.join(tmp_root, 'e2e/cypress/cypress_helper.rb'))
+      write_app_file('e2e/cypress/app_commands/clean.rb', "# clean\n")
+      commands_only = check_result(build_doctor, :install_folder)
 
       aggregate_failures do
-        expect(result).to be_fail
-        expect(result.message).to include('Pre-1.20.0 layout detected', 'e2e/cypress')
-        expect(result.fix).to include('CHANGELOG 1.20.0 Migration Guide')
+        expect(nested_cypress_helper.fix).to include('mv e2e/cypress/cypress_helper.rb e2e/e2e_helper.rb',
+                                                     'mv e2e/cypress/app_commands e2e/')
+        expect(nested_cypress_helper.fix).not_to include('e2e/cypress/e2e_helper.rb')
+        expect(helper_only.fix).to include('mv e2e/cypress/cypress_helper.rb e2e/e2e_helper.rb', 'missing app_commands/')
+        expect(commands_only.fix).to include('mv e2e/cypress/app_commands e2e/', 'missing e2e_helper.rb')
       end
     end
 
-    it 'fails for legacy cypress_helper.rb or missing app_commands/' do
+    it 'fails for legacy root cypress_helper.rb or missing app_commands/' do
       FileUtils.rm_f(File.join(tmp_root, 'e2e/e2e_helper.rb'))
       write_app_file('e2e/cypress_helper.rb', "# old\n")
       expect(check_result(build_doctor, :install_folder).fix).to include('CHANGELOG 1.20.0')
@@ -252,18 +260,17 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
-    it 'fails when explicit insert/eject calls are paired with only use_vcr_use_cassette_middleware' do
-      write_app_file('e2e/playwright/e2e/vcr.spec.js', "await appVcrInsertCassette('cats')\n")
+    it 'allows cypress-on-rails/support import with use_cassette middleware but fails if insert/eject is called' do
+      write_app_file('e2e/cypress/support/index.js', "import 'cypress-on-rails/support/index'\n")
       config.use_vcr_use_cassette_middleware = true
       stack = [CypressOnRails::Middleware, CypressOnRails::Vcr::UseCassetteMiddleware]
 
-      result = check_result(build_doctor(middleware_stack: stack), :vcr)
+      expect(check_result(build_doctor(middleware_stack: stack), :vcr)).to be_ok
 
-      aggregate_failures do
-        expect(result).to be_fail
-        expect(result.message).to include('does not expose insert/eject endpoints')
-        expect(result.fix).to include('c.use_vcr_middleware = !Rails.env.production?')
-      end
+      write_app_file('e2e/cypress/e2e/vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      mismatch = check_result(build_doctor(middleware_stack: stack), :vcr)
+      expect(mismatch).to be_fail
+      expect(mismatch.message).to include('does not expose insert/eject endpoints')
     end
 
     it 'fails when both VCR middlewares are enabled' do
@@ -275,23 +282,37 @@ RSpec.describe CypressOnRails::Doctor do
       expect(result.message).to include('Both use_vcr_middleware and use_vcr_use_cassette_middleware')
     end
 
-    it 'passes for matching insert/eject or automatic use_cassette setups and warns when unmounted' do
+    it 'passes when insert/eject middleware is enabled and mounted, and warns when unmounted' do
       write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
       config.use_vcr_middleware = true
-      expect(check_result(build_doctor(middleware_stack: [CypressOnRails::Middleware, CypressOnRails::Vcr::InsertEjectMiddleware]), :vcr)).to be_ok
-      expect(check_result(build_doctor(middleware_stack: [CypressOnRails::Middleware]), :vcr)).to be_warn
+      stack = [CypressOnRails::Middleware, CypressOnRails::Vcr::InsertEjectMiddleware]
 
-      FileUtils.rm_f(File.join(tmp_root, 'e2e/cypress/e2e/using_vcr.cy.js'))
-      config.use_vcr_middleware = false
-      config.use_vcr_use_cassette_middleware = true
-      expect(check_result(build_doctor(middleware_stack: [CypressOnRails::Middleware, CypressOnRails::Vcr::UseCassetteMiddleware]), :vcr)).to be_ok
+      expect(check_result(build_doctor(middleware_stack: stack), :vcr)).to be_ok
+      expect(check_result(build_doctor(middleware_stack: [CypressOnRails::Middleware]), :vcr)).to be_warn
     end
   end
 
   describe 'Check 5: Server bootability' do
-    it 'fails when bin/rails is missing or not executable' do
+    it 'fails even when middleware mounted if a late Rails boot error occurred' do
+      err = RuntimeError.new('after_initialize exploded')
+      doctor = build_doctor(middleware_stack: [CypressOnRails::Middleware], boot_error: err)
+      result = check_result(doctor, :server)
+
+      aggregate_failures do
+        expect(result).to be_fail
+        expect(result.message).to include('Rails application failed to boot', 'after_initialize exploded')
+        expect(doctor).not_to be_healthy
+        expect(doctor.exit_code).to eq(1)
+      end
+    end
+
+    it 'fails when bin/rails is missing, not executable, or server_readiness_path lacks leading slash' do
       FileUtils.chmod(0o644, File.join(tmp_root, 'bin/rails'))
       expect(check_result(build_doctor, :server)).to be_fail
+
+      FileUtils.chmod(0o755, File.join(tmp_root, 'bin/rails'))
+      config.server_readiness_path = 'up'
+      expect(check_result(build_doctor, :server).message).to include("must start with '/'")
 
       FileUtils.rm_f(File.join(tmp_root, 'bin/rails'))
       expect(check_result(build_doctor, :server)).to be_fail
@@ -326,23 +347,51 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
-    it 'fails when configured port is occupied and readiness path fails' do
-      config.server_port = 5017
-      probes = {
-        port_checker: ->(_host, _port) { :in_use },
-        http_checker: ->(_host, _port, _path) { { ok: false, code: 500, error: 'HTTP 500' } }
-      }
+    def with_readiness_fixture_server
+      server = TCPServer.new('127.0.0.1', 0)
+      received = { target: nil }
+      thread = Thread.new do
+        loop do
+          client = server.accept
+          line = client.gets
+          if line
+            received[:target] = line.split[1]
+            status = received[:target] == '/up?mode=ready' ? '200 OK' : '404 Not Found'
+            client.write("HTTP/1.1 #{status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            client.close
+            break
+          end
+          client.close
+        rescue IOError
+          break
+        end
+      end
+      yield server.addr[1], received
+    ensure
+      server&.close
+      thread&.join(2)
+    end
 
-      result = check_result(build_doctor(probes: probes), :server)
-      expect(result).to be_fail
-      expect(result.message).to include('Port 5017', 'HTTP 500')
+    it 'matches Server#server_responding? by requesting uri.path without query parameters' do
+      with_readiness_fixture_server do |port, received|
+        config.server_host = '127.0.0.1'
+        config.server_port = port
+        config.server_readiness_path = '/up?mode=ready'
+        doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
+                                     middleware_stack: [CypressOnRails::Middleware], env: {})
+        result = check_result(doctor, :server)
+
+        expect(received[:target]).to eq('/up')
+        expect(result).to be_fail
+        expect(result.message).to include('HTTP 404')
+      end
     end
   end
 
   describe 'Check 6: Framework presence' do
     it 'passes and prints versions for both cypress and playwright from node_modules' do
       write_app_file('package.json', JSON.generate(devDependencies: { cypress: '^14.0.3', '@playwright/test': '^1.50.1' }))
-      write_app_file('node_modules/.bin/playwright', "#!/bin/sh\necho 1.50.1\n", executable: true)
+      write_app_file('node_modules/.bin/playwright', "#!/bin/sh\n", executable: true)
       write_app_file('node_modules/@playwright/test/package.json', JSON.generate(name: '@playwright/test', version: '1.50.1'))
 
       result = check_result(build_doctor, :framework)
@@ -350,25 +399,14 @@ RSpec.describe CypressOnRails::Doctor do
       expect(result.message).to include('cypress 14.0.3', 'playwright 1.50.1')
     end
 
-    it 'resolves a PATH-only binary via bounded subprocess and warns on non-zero exit or timeout' do
+    it 'warns without executing binaries when a PATH-only binary lacks node_modules metadata' do
       FileUtils.rm_rf(File.join(tmp_root, 'node_modules'))
       bin_dir = File.join(tmp_root, 'fake_bin')
+      write_app_file('fake_bin/cypress', "#!/bin/sh\nsleep 60\n", executable: true)
 
-      write_app_file('fake_bin/cypress', "#!/bin/sh\necho 'Cypress package version: 14.2.0'\n", executable: true)
-      ok_result = check_result(build_doctor(env: { 'PATH' => bin_dir }), :framework)
-      write_app_file('fake_bin/cypress', "#!/bin/sh\nexit 1\n", executable: true)
-      fail_ver = check_result(build_doctor(env: { 'PATH' => bin_dir }), :framework)
-      write_app_file('fake_bin/cypress', "#!/bin/sh\nsleep 5\n", executable: true)
-      slow_ver = check_result(build_doctor(env: { 'PATH' => bin_dir }, probes: { version_timeout: 0.1 }), :framework)
-
-      aggregate_failures do
-        expect(ok_result).to be_ok
-        expect(ok_result.message).to include('cypress 14.2.0')
-        expect(fail_ver).to be_warn
-        expect(fail_ver.message).to include('exited with status 1')
-        expect(slow_ver).to be_warn
-        expect(slow_ver.message).to include('timed out')
-      end
+      result = check_result(build_doctor(env: { 'PATH' => bin_dir }), :framework)
+      expect(result).to be_warn
+      expect(result.message).to include('installed package metadata not found')
     end
 
     it 'fails when package.json is missing, invalid, lists no framework, or binary is absent' do
@@ -394,24 +432,22 @@ RSpec.describe CypressOnRails::Doctor do
   end
 
   describe 'Check 7: Transactional server & Puma' do
-    it 'warns on Rails 8, Rails 6.1, inline ENV.fetch, and single-arg ENV.fetch threads > 1' do
+    it 'warns on Rails 8, Rails 6.1, single-arg ENV.fetch, and multiline threads > 1' do
       write_app_file('config/puma.rb', "threads_count = ENV.fetch(\"RAILS_MAX_THREADS\", 3)\nthreads threads_count, threads_count\n")
       expect(check_result(build_doctor, :transactional_puma)).to be_warn
 
-      write_app_file(
-        'config/puma.rb',
-        "max_threads_count = ENV.fetch(\"RAILS_MAX_THREADS\") { 5 }\n" \
-        "min_threads_count = ENV.fetch(\"RAILS_MIN_THREADS\") { max_threads_count }\n" \
-        "threads min_threads_count, max_threads_count\n"
-      )
+      write_app_file('config/puma.rb', "threads 1,\n        ENV.fetch(\"RAILS_MAX_THREADS\", 5)\n")
+      expect(check_result(build_doctor, :transactional_puma).message).to include('up to 5 threads')
+
+      write_app_file('config/puma.rb', "threads(\n  1,\n  5\n)\n")
       expect(check_result(build_doctor, :transactional_puma).message).to include('up to 5 threads')
 
       write_app_file('config/puma.rb', "threads 1, ENV.fetch(\"RAILS_MAX_THREADS\")\n")
       expect(check_result(build_doctor(env: { 'RAILS_MAX_THREADS' => '5' }), :transactional_puma).message).to include('up to 5 threads')
     end
 
-    it 'warns as indeterminate rather than passing when max threads cannot be resolved' do
-      write_app_file('config/puma.rb', "threads 1, ENV.fetch(\"RAILS_MAX_THREADS\")\n")
+    it 'warns as indeterminate when max threads cannot be statically resolved' do
+      write_app_file('config/puma.rb', "threads 1,\n        compute_threads\n")
       result = check_result(build_doctor(env: {}), :transactional_puma)
 
       aggregate_failures do
@@ -470,19 +506,18 @@ RSpec.describe CypressOnRails::Doctor do
       expect(doctor).to have_received(:report).with(json: false)
     end
 
-    it 'rescues :environment boot errors, emits JSON, and exits non-zero' do
-      boot_err = RuntimeError.new('Configure only one VCR middleware')
-      doctor = instance_double(described_class, run: [], report: '{"ok":false}', healthy?: false, exit_code: 1)
-      allow(described_class).to receive(:new).with(boot_error: boot_err).and_return(doctor)
+    it 'rescues :environment boot errors, runs a real Doctor, emits JSON, and exits non-zero' do
+      boot_err = RuntimeError.new('after_initialize failure')
+      real_doctor = build_doctor(middleware_stack: [CypressOnRails::Middleware], boot_error: boot_err)
+      allow(described_class).to receive(:new).with(boot_error: boot_err).and_return(real_doctor)
 
       with_fresh_rake_app(-> { raise boot_err }) do
         expect do
           expect { Rake::Task['cypress_on_rails:doctor'].invoke('json') }.to raise_error(SystemExit) do |err|
             expect(err.status).to eq(1)
           end
-        end.to output("{\"ok\":false}\n").to_stdout
+        end.to output(a_string_including('"ok": false', 'after_initialize failure')).to_stdout
       end
-      expect(doctor).to have_received(:report).with(json: true)
     end
   end
 end
