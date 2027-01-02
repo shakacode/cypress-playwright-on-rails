@@ -45,6 +45,27 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
       expect(content).to include('c.install_folder = File.expand_path("#{__dir__}/../../e2e")')
     end
 
+    it 'loads cleanly when CypressOnRails defines only VERSION without configure' do
+      initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
+      version_only_module = Module.new { const_set(:VERSION, '1.22.0') }
+      stub_const('CypressOnRails', version_only_module)
+
+      expect { load initializer_path }.not_to raise_error
+    end
+
+    it 'configures CypressOnRails when loaded with a full module' do
+      initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
+      fake_logger = Logger.new(File::NULL)
+      fake_env = Struct.new(:production?).new(false)
+      stub_const('Rails', Struct.new(:env, :logger).new(fake_env, fake_logger))
+
+      load initializer_path
+
+      expect(CypressOnRails.configuration.install_folder).to eq(File.realpath(File.join(destination_root, 'e2e')))
+      expect(CypressOnRails.configuration.use_middleware?).to be(true)
+      expect(CypressOnRails.configuration.logger).to eq(fake_logger)
+    end
+
     it 'creates cypress config at install_folder root' do
       config_path = File.join(destination_root, 'e2e', 'cypress.config.js')
       expect(File).to exist(config_path)

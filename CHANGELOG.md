@@ -8,14 +8,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Public `Server#with_server` API**: Added `CypressOnRails::Server#with_server` to start the managed Rails server, yield a frozen `CypressOnRails::Server::Info` (`host`, `port`, `base_url`, `pid`, `pgid`), return the block's value, and guarantee process-group shutdown using `server_shutdown_timeout` (including when the block raises).
+- **Public `Server#with_server` API**: Added `CypressOnRails::Server#with_server` to start the managed Rails server, yield a frozen `CypressOnRails::Server::Info` (`host`, `port`, `base_url`, `pid`, `pgid`), return the block's value, and guarantee process-group shutdown using `server_shutdown_timeout` (including when the block raises). [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 - **Profile slow test setup (experimental)**: New opt-in `config.profiler_enabled` (also `CYPRESS_ON_RAILS_PROFILE=1`) times database resets, factories, scenarios and command responses inside Rails, and `RAILS_ENV=test rake cypress:profile_report` adds the timings up across server processes and CI shards. Off by default. Apps with an existing `app_commands/clean.rb` add one line to time their database cleaning separately; see `docs/profiling.md`. [PR 288](https://github.com/shakacode/cypress-playwright-on-rails/pull/288) by [Seifeldin7](https://github.com/Seifeldin7)
 
 ### Changed
-- **Production-safe `use_middleware?` default outside Rails**: When Rails is not loaded or `Rails.env` is unset, `Configuration#use_middleware?` now defaults to `false` if `RACK_ENV=production` or `RAILS_ENV=production` is set. An explicit `use_middleware` assignment still takes precedence.
+- **Production-safe `use_middleware?` default outside Rails**: When Rails is not loaded or `Rails.env` is unset, `Configuration#use_middleware?` now defaults to `false` if `RACK_ENV=production` or `RAILS_ENV=production` is set. An explicit `use_middleware` assignment still takes precedence. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 
 ### Fixed
-- **Generated initializer in production for `path:`/`git:` gem sources**: Guard `config/initializers/cypress_on_rails.rb` with `CypressOnRails.respond_to?(:configure)` so apps loading the gem from a `path:` or `git:` source inside `group :development, :test` do not fail on `NoMethodError` in production after Bundler evaluates the gemspec's `version.rb`.
+- **Generated initializer in production for `path:`/`git:` gem sources**: Guard `config/initializers/cypress_on_rails.rb` with `CypressOnRails.respond_to?(:configure)` so apps loading the gem from a `path:` or `git:` source inside `group :development, :test` do not fail on `NoMethodError` in production after Bundler evaluates the gemspec's `version.rb`. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 
 ## [1.22.0] - 2026-12-24
 
