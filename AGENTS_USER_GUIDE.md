@@ -300,7 +300,7 @@ For Playwright, pass `--grep "renders a factory-seeded post"` to run a single te
 | `500` | Non-JSON / Rails error page | `ScriptError` subclass (`SyntaxError`, `LoadError`) escapes `rescue => e` in `middleware.rb` without returning JSON, so Playwright reports a bare HTTP 500. Run `ruby -c <file>` on the command or scenario and inspect `log/test.log` / `log/e2e_server.log`. |
 | `404` | `{"message":"could not find command file: <install_folder>/app_commands/<name>.rb"}` | Missing command file or mismatched `c.install_folder`. Verify the file exists at `<install_folder>/app_commands/<name>.rb`. |
 | `404` | Standard Rails `RoutingError` / HTML 404 | Either the middleware is not mounted (`c.use_middleware`, `ENV['CYPRESS']` gating, `c.use_vcr_middleware`, `c.use_state_reset_middleware`, or `RAILS_ENV=production`), **or** `c.api_prefix` is set in the initializer without updating `commandPath` / `/__e2e__/command` in `support/on-rails.js`. |
-| `403` | `{"message":"invalid or missing token"}` | Server expects `c.middleware_token` (`ENV['CYPRESS_ON_RAILS_TOKEN']`) in `X-Cypress-On-Rails-Token`. Export the same `CYPRESS_ON_RAILS_TOKEN` to both the Rails server and the test runner (or set it in `cypress.env.json`). |
+| `403` | `{"message":"invalid or missing token"}` | Server expects `c.middleware_token` (`ENV['CYPRESS_ON_RAILS_TOKEN']`) in `X-Cypress-On-Rails-Token`. Export the same `CYPRESS_ON_RAILS_TOKEN` to both the Rails server and the test runner (or set it in `cypress.env.json`); apps installed before v1.21.0 must also update `support/on-rails.js` from the current template so it sends the header. |
 | `401` / `403` | Custom response body | Halted by a custom `c.before_request` hook in `config/initializers/cypress_on_rails.rb`. |
 
 In Playwright (v1.22.0+), `appCommands` surfaces the server error directly as:
@@ -320,6 +320,7 @@ The middleware executes arbitrary Ruby (`app_commands/` and `eval.rb`) and can t
    - Guards `/__e2e__/command`, `/__cypress__/command`, `/__cypress__/reset_state`, `/cypress_rails_reset_state`, and `/__e2e__/vcr/{insert,eject}` with constant-time comparison on `X-Cypress-On-Rails-Token`.
    - Generated Playwright helpers read `process.env.CYPRESS_ON_RAILS_TOKEN`.
    - Generated Cypress helpers read `Cypress.env('CYPRESS_ON_RAILS_TOKEN')` and fall back to `Cypress.env('ON_RAILS_TOKEN')` (Cypress strips the `CYPRESS_` prefix from OS env vars), so `cypress.env.json`, `export CYPRESS_ON_RAILS_TOKEN=...`, and `export CYPRESS_CYPRESS_ON_RAILS_TOKEN=...` all work.
+   - Apps installed before v1.21.0 must also copy the token header code from the current `support/on-rails.js` template; upgrading the gem does not rewrite existing generated helpers.
    - A blank string (`""`) counts as unset and disables the check; `true` raises `ArgumentError`.
 3. **Bind locally.** Use `127.0.0.1` or `localhost`, not `0.0.0.0`, for local and agent test runs.
 4. **Protect development data.** Run tests with `RAILS_ENV=test` (or switch `database.yml` to the test database when `ENV['CYPRESS']` is set). See [Environments and Code Reloading](https://e2eonrails.com/docs/ENVIRONMENTS).
