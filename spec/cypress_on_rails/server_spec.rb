@@ -1082,15 +1082,52 @@ RSpec.describe CypressOnRails::Server do
       expect(ENV.fetch('CYPRESS', nil)).to be_nil
     end
 
-    it 'still stops the server when before_server_stop raises' do
+    it 'still stops the server and rolls back the transaction when before_server_stop raises' do
+      connection = double('ActiveRecordConnection', transaction_open?: true)
+      allow(connection).to receive(:begin_transaction)
+      allow(connection).to receive(:rollback_transaction)
+      stub_const('ActiveRecord::Base', double('ActiveRecord::Base', connection: connection))
       allow(CypressOnRails.configuration).to receive(:before_server_stop).and_return(-> { raise 'stop hook failed' })
       spawn_live_child
       allow(server).to receive(:server_responding?).and_return(true)
 
       expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'stop hook failed')
 
+      expect(connection).to have_received(:begin_transaction).with(joinable: false)
+      expect(connection).to have_received(:rollback_transaction).once
       expect(server.send(:process_group_exists?)).to be(false)
       expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
+    it 'rejects reentrant calls on the same instance without losing ownership of the running server' do
+      spawn_live_child
+      allow(server).to receive(:server_responding?).and_return(true)
+      outer_pid = nil
+
+      server.with_server do |info|
+        outer_pid = info.pid
+        expect { server.with_server { :nested } }.to raise_error(CypressOnRails::ServerError, /already running/)
+        expect(server.send(:process_exists?, outer_pid)).to be(true)
+      end
+
+      expect(server.send(:process_exists?, outer_pid)).to be(false)
+      expect(server.send(:process_group_exists?)).to be(false)
+      expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
+    it 'allows reusing the same Server instance after a startup failure' do
+      attempts = 0
+      allow(server).to receive(:spawn) do |*_command, **options|
+        attempts += 1
+        raise Errno::ENOENT, 'bundle' if attempts == 1
+
+        Process.spawn(RbConfig.ruby, '-e', 'STDERR.write("Listening\n"); sleep 30', **options)
+      end
+      allow(server).to receive(:server_responding?).and_return(true)
+
+      expect { server.with_server { :first } }.to raise_error(CypressOnRails::ServerError, /failed to spawn/)
+      expect(server.with_server { :second }).to eq(:second)
+      expect(server.send(:process_group_exists?)).to be(false)
     end
 
     it 'escalates to KILL within server_shutdown_timeout when the block raises against a TERM-ignoring server' do
