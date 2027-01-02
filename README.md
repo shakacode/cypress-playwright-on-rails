@@ -944,15 +944,15 @@ In `config/initializers/cypress_on_rails.rb`, add this line:
 
 ## Troubleshooting
 
-Start by running the diagnostic task to check your setup in one command:
+Start by running the diagnostic task in the test environment to check your setup in one command:
 
 ```shell
-bin/rails cypress_on_rails:doctor
+RAILS_ENV=test bin/rails cypress_on_rails:doctor
 
 # Machine-readable JSON output (exits non-zero if any check fails)
-DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
+RAILS_ENV=test DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
 # or
-bin/rails cypress_on_rails:doctor -- --json
+RAILS_ENV=test bin/rails cypress_on_rails:doctor -- --json
 ```
 
 It checks the initializer, mounted middleware (including production safety), `install_folder` layout (including pre-1.20.0 migration hints), VCR middleware consistency, server bootability and readiness, Cypress/Playwright binary versions, and `transactional_server` with multi-threaded Puma. See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed fixes.

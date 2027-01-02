@@ -80,13 +80,14 @@ class CypressOnRails::Doctor
   end
 
   # Scans an install folder for active VCR usage, distinguishing explicit
-  # insert/eject endpoint calls from generic VCR references.
+  # insert/eject endpoint calls, generated example files, and generic VCR references.
   class VcrScanner
     SCAN_EXTENSIONS = %w[.js .jsx .ts .tsx .mjs .cjs .rb].freeze
     SKIP_DIRS = %w[
       node_modules fixtures vcr_cassettes videos screenshots downloads
-      playwright-report test-results .git
+      playwright-report test-results .git vendor tmp log storage public
     ].freeze
+    E2E_SUBDIRS = %w[cypress playwright app_commands e2e].freeze
 
     INSERT_EJECT_PATTERN = %r{
       \bvcr_insert_cassette\b | \bvcr_eject_cassette\b |
@@ -106,14 +107,22 @@ class CypressOnRails::Doctor
     end
 
     def scan
-      found = { insert_eject: [], generic: [] }
+      found = { insert_eject: [], generic: [], example_insert_eject: [] }
       return found unless @install_path && Dir.exist?(@install_path)
 
-      walk(@install_path, found)
-      found.transform_values(&:sort)
+      scan_roots.each { |root| walk(root, found) }
+      found.transform_values { |list| list.uniq.sort }
     end
 
     private
+
+    # When install_folder is the Rails root itself (as in docs/migration/from-cypress-rails.md),
+    # scan only E2E subdirectories so app/spec/unit-test VCR usage is not misclassified.
+    def scan_roots
+      return [@install_path] unless File.expand_path(@install_path) == File.expand_path(@app_root)
+
+      E2E_SUBDIRS.map { |dir| File.join(@install_path, dir) }.select { |dir| Dir.exist?(dir) }
+    end
 
     def walk(dir, found)
       Dir.children(dir).sort.each do |entry|
@@ -137,11 +146,17 @@ class CypressOnRails::Doctor
       rel != 'app_commands/clean.rb' && !%r{\Aplaywright/support/on-rails\.[jt]sx?\z}i.match?(rel)
     end
 
+    def generated_vcr_example?(path)
+      rel = CypressOnRails::Doctor.relative_subpath(path, @install_path)
+      %r{\A(?:cypress|playwright)/e2e/rails_examples/using_vcr\.(?:cy|spec)\.[jt]s\z}i.match?(rel)
+    end
+
     def classify(path, found)
       stripped = strip_comments(File.read(path, encoding: 'UTF-8').scrub(''), File.extname(path).downcase)
       shown = CypressOnRails::Doctor.display_path(path, @app_root)
       if INSERT_EJECT_PATTERN.match?(stripped)
-        found[:insert_eject] << shown
+        bucket = generated_vcr_example?(path) ? :example_insert_eject : :insert_eject
+        found[bucket] << shown
       elsif GENERIC_VCR_PATTERN.match?(stripped)
         found[:generic] << shown
       end
@@ -153,6 +168,150 @@ class CypressOnRails::Doctor
       return content.each_line.map { |line| CypressOnRails::Doctor.strip_ruby_comment(line) }.join if ext == '.rb'
 
       content.gsub(%r{/\*.*?\*/}m, '').each_line.map { |line| line.sub(%r{(?:\A|\s)//.*$}, '') }.join
+    end
+  end
+
+  # Evaluates VCR middleware configuration consistency against detected VCR usage.
+  class VcrChecker
+    def initialize(doctor:, app_root:, configuration:, env:, **context)
+      @doctor = doctor
+      @app_root = app_root
+      @configuration = configuration
+      @env = env
+      @install_path = context[:install_path]
+      @rails_env = context[:rails_env]
+      @middleware_stack = context[:middleware_stack]
+      @boot_error = context[:boot_error]
+    end
+
+    def call
+      use_insert = ![nil, false].include?(@configuration.use_vcr_middleware?)
+      use_cassette = ![nil, false].include?(@configuration.use_vcr_use_cassette_middleware?)
+      scanned = VcrScanner.new(install_path: @install_path, app_root: @app_root).scan
+      usage_files = (scanned[:insert_eject] + scanned[:generic]).uniq.sort
+      details = {
+        use_vcr_middleware: use_insert, use_vcr_use_cassette_middleware: use_cassette,
+        usage_files: usage_files, insert_eject_files: scanned[:insert_eject],
+        example_files: scanned[:example_insert_eject]
+      }
+
+      return both_middlewares_failure(details) if use_insert && use_cassette
+      return insert_eject_mismatch(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
+      return missing_generic_vcr(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
+      return generated_example_warning(details, scanned[:example_insert_eject]) if scanned[:example_insert_eject].any? && !use_insert
+      return enabled_result(details, use_insert) if use_insert || use_cassette
+
+      result(:ok, 'No VCR usage detected; VCR middleware disabled', details: details)
+    end
+
+    private
+
+    def result(status, message, fix: nil, details: {})
+      Result.new(id: :vcr, name: 'VCR consistency', status: status, message: message, fix: fix, details: details)
+    end
+
+    def generated_example_warning(details, example_files)
+      result(:warn,
+             "Generated VCR example #{format_files(example_files)} calls VCR commands while " \
+             'use_vcr_middleware is disabled',
+             fix: 'Remove the unused example file or enable `c.use_vcr_middleware = !Rails.env.production?` ' \
+                  'in config/initializers/cypress_on_rails.rb.',
+             details: details)
+    end
+
+    def both_middlewares_failure(details)
+      result(:fail,
+             'Both use_vcr_middleware and use_vcr_use_cassette_middleware are enabled (Railtie raises at boot)',
+             fix: 'Enable only one in config/initializers/cypress_on_rails.rb: ' \
+                  '`c.use_vcr_middleware = !Rails.env.production?` OR ' \
+                  '`c.use_vcr_use_cassette_middleware = !Rails.env.production?`.',
+             details: details)
+    end
+
+    def insert_eject_mismatch(details, files, use_cassette)
+      sample = format_files(files)
+      if use_cassette
+        return result(:fail,
+                      "VCR insert/eject usage found in #{sample}, but use_vcr_use_cassette_middleware does not " \
+                      'expose insert/eject endpoints',
+                      fix: 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = ' \
+                           '!Rails.env.production?` in config/initializers/cypress_on_rails.rb.',
+                      details: details)
+      end
+
+      gates = matching_env_gates(%w[use_vcr_middleware])
+      return env_gated_warning(details, sample, 'use_vcr_middleware', gates) if gates.any?
+
+      result(:fail,
+             "VCR insert/eject usage found in #{sample}, but use_vcr_middleware is not enabled",
+             fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.',
+             details: details)
+    end
+
+    def missing_generic_vcr(details, files)
+      sample = format_files(files)
+      gates = matching_env_gates(%w[use_vcr_middleware use_vcr_use_cassette_middleware])
+      return env_gated_warning(details, sample, 'VCR middleware', gates) if gates.any?
+
+      result(:fail,
+             "VCR usage found in #{sample}, but neither VCR middleware is enabled",
+             fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` (or ' \
+                  '`c.use_vcr_use_cassette_middleware = !Rails.env.production?` for automatic request wrapping) ' \
+                  'to config/initializers/cypress_on_rails.rb.',
+             details: details)
+    end
+
+    def env_gated_warning(details, sample, label, gates)
+      result(:warn,
+             "VCR usage found in #{sample}; #{label} is conditionally gated in " \
+             "config/initializers/cypress_on_rails.rb and inactive in the current environment (#{@rails_env})",
+             fix: "Re-run with `#{rerun_command(gates)}` to verify the active test-server environment.",
+             details: details.merge(gated_on_env: true))
+    end
+
+    def rerun_command(gates)
+      parts = []
+      parts << 'CYPRESS=1' if gates.include?(:cypress)
+      parts << 'RAILS_ENV=test' if gates.include?(:test_env)
+      "#{parts.join(' ')} bin/rails cypress_on_rails:doctor".strip
+    end
+
+    def matching_env_gates(option_names)
+      path = File.join(@app_root, 'config', 'initializers', 'cypress_on_rails.rb')
+      return [] unless File.file?(path)
+
+      cypress_unset = @env['CYPRESS'].to_s.strip.empty?
+      non_test = @rails_env != 'test'
+      return [] unless cypress_unset || non_test
+
+      gates = []
+      opts = option_names.join('|')
+      File.read(path, encoding: 'UTF-8').each_line do |line|
+        code = CypressOnRails::Doctor.strip_ruby_comment(line)
+        gates << :cypress if cypress_unset && /\b(?:#{opts})\s*=.*ENV(?:\[|\.fetch\()\s*['"]CYPRESS['"]/.match?(code)
+        gates << :test_env if non_test && /\b(?:#{opts})\s*=.*Rails\.env\.test\?/.match?(code)
+      end
+      gates.uniq
+    rescue SystemCallError
+      []
+    end
+
+    def enabled_result(details, use_insert)
+      option = use_insert ? 'use_vcr_middleware' : 'use_vcr_use_cassette_middleware'
+      klass = use_insert ? 'CypressOnRails::Vcr::InsertEjectMiddleware' : 'CypressOnRails::Vcr::UseCassetteMiddleware'
+      if !@boot_error && @middleware_stack && @rails_env != 'production' && !@doctor.middleware_mounted?(@middleware_stack, klass)
+        return result(:warn,
+                      "#{option} is enabled, but #{klass} is not mounted in Rails.application.middleware",
+                      fix: 'Restart the Rails server after enabling VCR middleware in ' \
+                           'config/initializers/cypress_on_rails.rb.',
+                      details: details)
+      end
+
+      result(:ok, "VCR middleware configured (#{option})", details: details)
+    end
+
+    def format_files(files)
+      files.size <= 3 ? files.join(', ') : "#{files.first(3).join(', ')} (+#{files.size - 3} more)"
     end
   end
 
@@ -303,7 +462,7 @@ class CypressOnRails::Doctor
         return :in_use
       rescue Errno::ECONNREFUSED
         # Nothing listening yet; confirm the port can be bound.
-      rescue SocketError, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT => e
+      rescue SystemCallError, SocketError => e
         return [:error, "#{e.class}: #{e.message}"]
       end
 
@@ -340,14 +499,17 @@ class CypressOnRails::Doctor
     end
 
     def configured_server_port
-      return [@configuration.server_port, 'config.server_port'] if present_str(@configuration.server_port)
-      return [@env['CYPRESS_RAILS_PORT'], 'CYPRESS_RAILS_PORT'] if present_str(@env['CYPRESS_RAILS_PORT'])
+      return [@configuration.server_port, 'config.server_port'] unless @configuration.server_port.nil?
+      return [@env['CYPRESS_RAILS_PORT'], 'CYPRESS_RAILS_PORT'] if @env.key?('CYPRESS_RAILS_PORT') && !@env['CYPRESS_RAILS_PORT'].nil?
 
       [nil, 'auto']
     end
 
     def server_readiness_path
-      present_str(@configuration.server_readiness_path) || present_str(@env['CYPRESS_RAILS_READINESS_PATH']) || '/'
+      return @configuration.server_readiness_path.to_s unless @configuration.server_readiness_path.nil?
+      return @env['CYPRESS_RAILS_READINESS_PATH'].to_s if @env.key?('CYPRESS_RAILS_READINESS_PATH') && !@env['CYPRESS_RAILS_READINESS_PATH'].nil?
+
+      '/'
     end
 
     def server_readiness_timeout
@@ -560,7 +722,6 @@ class CypressOnRails::Doctor
     def max_threads(content)
       vars = {}
       observed = []
-      unparsed_threads = false
 
       logical_statements(content).each do |line|
         if (assign = line.match(/\A([a-z_][a-zA-Z0-9_]*)\s*=\s*(.+)\z/))
@@ -569,11 +730,10 @@ class CypressOnRails::Doctor
           evaluated = split_top_level_args(args_str).map { |arg| evaluate_int_expr(arg, vars) }
           observed << (evaluated.empty? ? :indeterminate : (evaluated.last || :indeterminate))
         elsif /\bthreads\b/.match?(line)
-          unparsed_threads = true
+          observed << :indeterminate
         end
       end
 
-      observed << :indeterminate if observed.empty? && unparsed_threads
       aggregate_observed_threads(observed)
     end
 
@@ -754,6 +914,19 @@ class CypressOnRails::Doctor
     json ? to_json : format_text
   end
 
+  def middleware_mounted?(stack, target_name)
+    return false if stack.nil?
+
+    if stack.respond_to?(:any?)
+      stack.any? { |entry| middleware_entry_matches?(entry, target_name) }
+    elsif stack.respond_to?(:include?)
+      klass = constantize_if_defined(target_name)
+      (klass && stack.include?(klass)) || stack.include?(target_name)
+    else
+      false
+    end
+  end
+
   private
 
   # --- Check 1: Initializer present and loads ---
@@ -762,8 +935,9 @@ class CypressOnRails::Doctor
     path = File.join(@app_root, 'config', 'initializers', 'cypress_on_rails.rb')
     shown = display_path(path)
     unless File.file?(path)
+      flag = detected_framework_flag(resolved_install_folder || @app_root)
       return build_result(:initializer, 'Initializer', :fail, 'Missing config/initializers/cypress_on_rails.rb',
-                          fix: 'Run `bin/rails g cypress_on_rails:install` to create ' \
+                          fix: "Run `bin/rails g cypress_on_rails:install#{flag}` to create " \
                                'config/initializers/cypress_on_rails.rb.',
                           details: { path: shown })
     end
@@ -795,10 +969,11 @@ class CypressOnRails::Doctor
   end
 
   def unreferenced_initializer_warning(shown)
+    flag = detected_framework_flag(resolved_install_folder || @app_root)
     build_result(:initializer, 'Initializer', :warn,
                  'config/initializers/cypress_on_rails.rb exists and parses, but does not reference CypressOnRails',
                  fix: 'Add a `CypressOnRails.configure` block to config/initializers/cypress_on_rails.rb ' \
-                      'or re-run `bin/rails g cypress_on_rails:install`.',
+                      "or re-run `bin/rails g cypress_on_rails:install#{flag} --install_with=skip`.",
                  details: { path: shown })
   end
 
@@ -836,6 +1011,15 @@ class CypressOnRails::Doctor
     return unexpected_mounted_warning(details) if !use_middleware && mounted
     return middleware_disabled_result(details, in_production) unless use_middleware
 
+    if @rails_env != 'test'
+      return build_result(:middleware, 'Middleware', :warn,
+                          "CypressOnRails::Middleware is mounted in #{@rails_env}, " \
+                          'but the managed server runs with RAILS_ENV=test',
+                          fix: 'Re-run with `RAILS_ENV=test bin/rails cypress_on_rails:doctor` to verify the ' \
+                               'test environment.',
+                          details: details)
+    end
+
     build_result(:middleware, 'Middleware', :ok, "CypressOnRails::Middleware is mounted (env: #{@rails_env})",
                  details: details)
   end
@@ -859,8 +1043,8 @@ class CypressOnRails::Doctor
                 'WARNING: use_middleware is enabled in production, though CypressOnRails::Middleware is not mounted.'
               end
     build_result(:middleware, 'Middleware', :warn, message,
-                 fix: 'Set `c.use_middleware = !Rails.env.production?` in config/initializers/cypress_on_rails.rb ' \
-                      'and restrict the gem to `group :development, :test`.',
+                 fix: 'Set `c.use_middleware = Rails.env.test?` (or `!Rails.env.production?`) in ' \
+                      'config/initializers/cypress_on_rails.rb and restrict the gem to `group :development, :test`.',
                  details: details)
   end
 
@@ -893,10 +1077,20 @@ class CypressOnRails::Doctor
                           details: details)
     end
 
+    if @rails_env != 'test'
+      return build_result(:middleware, 'Middleware', :warn,
+                          "use_middleware is false in #{@rails_env} (managed server runs with RAILS_ENV=test)",
+                          fix: 'Re-run with `RAILS_ENV=test bin/rails cypress_on_rails:doctor` to verify the test ' \
+                               'environment (keep test-only guards such as `c.use_middleware = Rails.env.test?` to ' \
+                               'protect your development database).',
+                          details: details)
+    end
+
     build_result(:middleware, 'Middleware', :warn,
-                 "use_middleware is false in #{@rails_env}; CypressOnRails::Middleware is not mounted",
-                 fix: 'Set `c.use_middleware = !Rails.env.production?` in config/initializers/cypress_on_rails.rb ' \
-                      '(or export the env var your initializer checks, such as `CYPRESS=1`).',
+                 'use_middleware is false in test; CypressOnRails::Middleware is not mounted',
+                 fix: 'Set `c.use_middleware = Rails.env.test?` (or `!Rails.env.production?`) in ' \
+                      'config/initializers/cypress_on_rails.rb, or export any env var your initializer checks (such ' \
+                      'as `CYPRESS=1`).',
                  details: details)
   end
 
@@ -912,8 +1106,9 @@ class CypressOnRails::Doctor
 
     shown = display_path(install_path)
     unless Dir.exist?(install_path)
+      flag = detected_framework_flag(@app_root)
       return build_result(:install_folder, 'Install folder', :fail, "install_folder does not exist: #{shown}",
-                          fix: 'Run `bin/rails g cypress_on_rails:install` or update `c.install_folder` ' \
+                          fix: "Run `bin/rails g cypress_on_rails:install#{flag}` or update `c.install_folder` " \
                                'in config/initializers/cypress_on_rails.rb.',
                           details: { path: shown })
     end
@@ -946,7 +1141,24 @@ class CypressOnRails::Doctor
                           details: details.merge(legacy_layout: true))
     end
 
+    if migrated_rails_root_layout?(install_path, details)
+      return build_result(:install_folder, 'Install folder', :warn,
+                          "install_folder points to Rails root (#{shown}) with framework files present, but no " \
+                          'e2e_helper.rb or app_commands/ (valid when only using state-reset endpoints)',
+                          fix: 'If you want Ruby app_commands/ from tests, add e2e_helper.rb and app_commands/ ' \
+                               '(see docs/migration/from-cypress-rails.md).',
+                          details: details.merge(migrated_root: true))
+    end
+
     missing_root_files_failure(install_path, shown, details)
+  end
+
+  def migrated_rails_root_layout?(install_path, details)
+    return false unless File.expand_path(install_path) == @app_root
+    return false if details[:e2e_helper] || details[:app_commands]
+
+    framework_config_present?(install_path) ||
+      %w[cypress playwright].any? { |dir| Dir.exist?(File.join(install_path, dir)) }
   end
 
   def missing_root_files_failure(install_path, shown, details)
@@ -1037,110 +1249,46 @@ class CypressOnRails::Doctor
     end
   end
 
-  def detected_framework_flag(install_path)
-    has_playwright = Dir.exist?(File.join(install_path, 'playwright')) ||
-                     framework_config_present?(install_path, %w[playwright])
-    has_cypress = Dir.exist?(File.join(install_path, 'cypress')) ||
-                  framework_config_present?(install_path, %w[cypress])
+  def detected_framework_flag(search_path)
+    dirs = [search_path, @app_root].compact.uniq
+    has_playwright = dirs.any? { |dir| framework_present_in_dir?(dir, 'playwright') }
+    has_cypress = dirs.any? { |dir| framework_present_in_dir?(dir, 'cypress') }
     return ' --framework playwright' if has_playwright && !has_cypress
     return ' --framework cypress' if has_cypress && !has_playwright
 
     ' --framework <cypress|playwright>'
   end
 
-  # --- Check 4: VCR consistency ---
+  def framework_present_in_dir?(dir, name)
+    return false unless Dir.exist?(dir)
 
-  def check_vcr
-    use_insert = truthy?(@configuration.use_vcr_middleware?)
-    use_cassette = truthy?(@configuration.use_vcr_use_cassette_middleware?)
-    scanned = VcrScanner.new(install_path: resolved_install_folder, app_root: @app_root).scan
-    usage_files = (scanned[:insert_eject] + scanned[:generic]).uniq.sort
-    details = { use_vcr_middleware: use_insert, use_vcr_use_cassette_middleware: use_cassette,
-                usage_files: usage_files, insert_eject_files: scanned[:insert_eject] }
-
-    return both_vcr_middlewares_failure(details) if use_insert && use_cassette
-    return insert_eject_mismatch_failure(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
-    return missing_generic_vcr_failure(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
-    return enabled_vcr_result(details, use_insert) if use_insert || use_cassette
-
-    build_result(:vcr, 'VCR consistency', :ok, 'No VCR usage detected; VCR middleware disabled', details: details)
+    Dir.exist?(File.join(dir, name)) || framework_config_present?(dir, [name]) || package_declares_framework?(dir, name)
   end
 
-  def both_vcr_middlewares_failure(details)
-    build_result(:vcr, 'VCR consistency', :fail,
-                 'Both use_vcr_middleware and use_vcr_use_cassette_middleware are enabled (Railtie raises at boot)',
-                 fix: 'Enable only one in config/initializers/cypress_on_rails.rb: ' \
-                      '`c.use_vcr_middleware = !Rails.env.production?` OR ' \
-                      '`c.use_vcr_use_cassette_middleware = !Rails.env.production?`.',
-                 details: details)
-  end
+  def package_declares_framework?(dir, name)
+    pkg_path = File.join(dir, 'package.json')
+    return false unless File.file?(pkg_path)
 
-  def insert_eject_mismatch_failure(details, files, use_cassette)
-    sample = format_file_list(files)
-    if use_cassette
-      return build_result(:vcr, 'VCR consistency', :fail,
-                          "VCR insert/eject usage found in #{sample}, but use_vcr_use_cassette_middleware does not " \
-                          'expose insert/eject endpoints',
-                          fix: 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = ' \
-                               '!Rails.env.production?` in config/initializers/cypress_on_rails.rb.',
-                          details: details)
+    data = JSON.parse(File.read(pkg_path, encoding: 'UTF-8'))
+    return false unless data.is_a?(Hash)
+
+    packages = FrameworkChecker::FRAMEWORK_PACKAGES.fetch(name.to_sym)
+    %w[dependencies devDependencies optionalDependencies peerDependencies].any? do |section|
+      section_deps = data[section]
+      section_deps.is_a?(Hash) && packages.any? { |pkg| section_deps.key?(pkg) }
     end
-
-    return cypress_env_gated_vcr_warning(details, sample, 'use_vcr_middleware') if vcr_gated_on_cypress_env?(%w[use_vcr_middleware])
-
-    build_result(:vcr, 'VCR consistency', :fail,
-                 "VCR insert/eject usage found in #{sample}, but use_vcr_middleware is not enabled",
-                 fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.',
-                 details: details)
-  end
-
-  def missing_generic_vcr_failure(details, files)
-    sample = format_file_list(files)
-    return cypress_env_gated_vcr_warning(details, sample, 'VCR middleware') if vcr_gated_on_cypress_env?(%w[use_vcr_middleware use_vcr_use_cassette_middleware])
-
-    build_result(:vcr, 'VCR consistency', :fail,
-                 "VCR usage found in #{sample}, but neither VCR middleware is enabled",
-                 fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` (or ' \
-                      '`c.use_vcr_use_cassette_middleware = !Rails.env.production?` for automatic request wrapping) ' \
-                      'to config/initializers/cypress_on_rails.rb.',
-                 details: details)
-  end
-
-  def cypress_env_gated_vcr_warning(details, sample, label)
-    build_result(:vcr, 'VCR consistency', :warn,
-                 "VCR usage found in #{sample}; #{label} is gated on ENV['CYPRESS'] in " \
-                 'config/initializers/cypress_on_rails.rb and CYPRESS is not set',
-                 fix: 'Re-run with `CYPRESS=1 bin/rails cypress_on_rails:doctor` to verify the active test-server ' \
-                      'environment.',
-                 details: details.merge(gated_on_cypress_env: true))
-  end
-
-  def vcr_gated_on_cypress_env?(option_names)
-    return false unless @env['CYPRESS'].to_s.strip.empty?
-
-    path = File.join(@app_root, 'config', 'initializers', 'cypress_on_rails.rb')
-    return false unless File.file?(path)
-
-    pattern = /\b(?:#{option_names.join('|')})\s*=.*ENV(?:\[|\.fetch\()\s*['"]CYPRESS['"]/
-    File.read(path, encoding: 'UTF-8').each_line.any? do |line|
-      pattern.match?(self.class.strip_ruby_comment(line))
-    end
-  rescue SystemCallError
+  rescue JSON::ParserError, SystemCallError
     false
   end
 
-  def enabled_vcr_result(details, use_insert)
-    option = use_insert ? 'use_vcr_middleware' : 'use_vcr_use_cassette_middleware'
-    klass = use_insert ? 'CypressOnRails::Vcr::InsertEjectMiddleware' : 'CypressOnRails::Vcr::UseCassetteMiddleware'
-    if !@boot_error && @middleware_stack && @rails_env != 'production' && !middleware_mounted?(@middleware_stack, klass)
-      return build_result(:vcr, 'VCR consistency', :warn,
-                          "#{option} is enabled, but #{klass} is not mounted in Rails.application.middleware",
-                          fix: 'Restart the Rails server after enabling VCR middleware in ' \
-                               'config/initializers/cypress_on_rails.rb.',
-                          details: details)
-    end
+  # --- Check 4: VCR consistency ---
 
-    build_result(:vcr, 'VCR consistency', :ok, "VCR middleware configured (#{option})", details: details)
+  def check_vcr
+    VcrChecker.new(
+      doctor: self, app_root: @app_root, configuration: @configuration, env: @env,
+      install_path: resolved_install_folder, rails_env: @rails_env,
+      middleware_stack: @middleware_stack, boot_error: @boot_error
+    ).call
   end
 
   # --- Checks 5 & 6: Server & Framework ---
@@ -1192,9 +1340,10 @@ class CypressOnRails::Doctor
     if max_threads && max_threads > 1
       return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
                           "transactional_server is enabled while config/puma.rb configures up to #{max_threads} " \
-                          'threads (multi-threaded Puma can isolate or hang transactional resets)',
-                          fix: 'Set `RAILS_MAX_THREADS=1` (or `threads 1, 1` in config/puma.rb) or disable with ' \
-                               '`c.transactional_server = false` in config/initializers/cypress_on_rails.rb.',
+                          'threads (the Rails server runs in its own process, so transactional_server does not ' \
+                          'isolate server writes and concurrent threads share database state)',
+                          fix: 'Set `c.transactional_server = false` and reset state between tests, or run Puma ' \
+                               'with 1 thread (`RAILS_MAX_THREADS=1` / `threads 1, 1`).',
                           details: details)
     end
 
@@ -1229,19 +1378,6 @@ class CypressOnRails::Doctor
     Rails.application.middleware
   end
 
-  def middleware_mounted?(stack, target_name)
-    return false if stack.nil?
-
-    if stack.respond_to?(:any?)
-      stack.any? { |entry| middleware_entry_matches?(entry, target_name) }
-    elsif stack.respond_to?(:include?)
-      klass = constantize_if_defined(target_name)
-      (klass && stack.include?(klass)) || stack.include?(target_name)
-    else
-      false
-    end
-  end
-
   def middleware_entry_matches?(entry, target_name)
     entry.to_s == target_name ||
       (entry.respond_to?(:klass) && entry.klass.to_s == target_name) ||
@@ -1262,6 +1398,5 @@ class CypressOnRails::Doctor
   end
 
   def display_path(path) = self.class.display_path(path, @app_root)
-  def format_file_list(files) = files.size <= 3 ? files.join(', ') : "#{files.first(3).join(', ')} (+#{files.size - 3} more)"
   def truthy?(value) = ![nil, false].include?(value)
 end

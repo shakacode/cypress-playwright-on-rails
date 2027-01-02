@@ -4,15 +4,15 @@ This guide addresses common issues and questions when using cypress-playwright-o
 
 ## First Step: Run the Doctor Task
 
-Before debugging manually, run the built-in diagnostic task:
+Before debugging manually, run the built-in diagnostic task against the test environment (the same `RAILS_ENV=test` used by the managed server):
 
 ```bash
-bin/rails cypress_on_rails:doctor
+RAILS_ENV=test bin/rails cypress_on_rails:doctor
 
 # Structured JSON output for scripts and coding agents (exits non-zero on any ❌ check)
-DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
+RAILS_ENV=test DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
 # or
-bin/rails cypress_on_rails:doctor -- --json
+RAILS_ENV=test bin/rails cypress_on_rails:doctor -- --json
 ```
 
 The task checks:

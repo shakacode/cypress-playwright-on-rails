@@ -3,7 +3,9 @@
 require 'spec_helper'
 require 'fileutils'
 require 'json'
+require 'open3'
 require 'rake'
+require 'rbconfig'
 require 'socket'
 require 'tmpdir'
 require 'cypress_on_rails/doctor'
@@ -98,14 +100,15 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor, :initializer)).to be_ok
     end
 
-    it 'fails when the initializer is missing' do
+    it 'fails when the initializer is missing and preserves detected framework in its fix' do
       FileUtils.rm_f(File.join(tmp_root, 'config/initializers/cypress_on_rails.rb'))
+      write_app_file('package.json', JSON.generate(devDependencies: { '@playwright/test': '^1.50.1' }))
       doctor = build_doctor
       result = check_result(doctor, :initializer)
 
       aggregate_failures do
         expect(result).to be_fail
-        expect(result.fix).to include('cypress_on_rails:install')
+        expect(result.fix).to include('cypress_on_rails:install --framework playwright')
         expect(doctor.exit_code).to eq(1)
       end
     end
@@ -171,9 +174,25 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
-    it 'passes in production when disabled and unmounted, and warns when disabled in test' do
+    it 'warns when middleware is mounted in development because the managed server runs in test' do
+      result = check_result(build_doctor(rails_env: 'development'), :middleware)
+
+      aggregate_failures do
+        expect(result).to be_warn
+        expect(result.message).to include('development', 'RAILS_ENV=test')
+        expect(result.fix).to include('RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+      end
+    end
+
+    it 'passes in production when disabled, warns in development without suggesting widening, and warns in test' do
       config.use_middleware = false
       expect(check_result(build_doctor(rails_env: 'production', middleware_stack: []), :middleware)).to be_ok
+
+      dev_result = check_result(build_doctor(rails_env: 'development', middleware_stack: []), :middleware)
+      expect(dev_result).to be_warn
+      expect(dev_result.fix).to include('RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+      expect(dev_result.fix).not_to include('!Rails.env.production?')
+
       expect(check_result(build_doctor(rails_env: 'test', middleware_stack: []), :middleware)).to be_warn
     end
 
@@ -242,11 +261,30 @@ RSpec.describe CypressOnRails::Doctor do
     it 'preserves --framework playwright when suggesting generator repair for a Playwright-only app' do
       FileUtils.rm_rf(File.join(tmp_root, 'e2e/app_commands'))
       write_app_file('e2e/playwright.config.js', "module.exports = {}\n")
+      write_app_file('package.json', JSON.generate(devDependencies: { '@playwright/test': '^1.50.1' }))
 
       result = check_result(build_doctor, :install_folder)
 
       expect(result).to be_fail
       expect(result.fix).to include('--framework playwright', '--install_with=skip')
+    end
+
+    it 'warns (not fails) for a migrated Rails-root install_folder with framework config and no app_commands' do
+      FileUtils.rm_rf(File.join(tmp_root, 'e2e'))
+      write_app_file('cypress.config.js', "module.exports = {}\n")
+      write_app_file('spec/spec_helper.rb', "VCR.configure { |c| c.hook_into :webmock }\n")
+      config.install_folder = tmp_root
+
+      doctor = build_doctor
+      install_result = check_result(doctor, :install_folder)
+      vcr_result = check_result(doctor, :vcr)
+
+      aggregate_failures do
+        expect(install_result).to be_warn
+        expect(install_result.message).to include('Rails root')
+        expect(vcr_result).to be_ok
+        expect(doctor.exit_code).to eq(0)
+      end
     end
 
     it 'warns when install_folder points to a framework subdir while config lives in parent' do
@@ -270,6 +308,18 @@ RSpec.describe CypressOnRails::Doctor do
       result = check_result(build_doctor, :vcr)
       expect(result).to be_ok
       expect(result.details[:usage_files]).to be_empty
+    end
+
+    it 'warns (not fails) when only the untouched generated rails_examples/using_vcr.cy.js calls VCR' do
+      write_app_file('e2e/cypress/e2e/rails_examples/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      doctor = build_doctor
+      result = check_result(doctor, :vcr)
+
+      aggregate_failures do
+        expect(result).to be_warn
+        expect(result.message).to include('Generated VCR example', 'using_vcr.cy.js')
+        expect(doctor.exit_code).to eq(0)
+      end
     end
 
     it 'fails recommending use_vcr_middleware when explicit insert/eject calls lack VCR middleware' do
@@ -297,19 +347,28 @@ RSpec.describe CypressOnRails::Doctor do
       expect(mismatch.message).to include('does not expose insert/eject endpoints')
     end
 
-    it 'warns instead of failing when VCR middleware is gated on ENV[CYPRESS] and CYPRESS is unset' do
+    it 'warns instead of failing when VCR middleware is gated on ENV[CYPRESS] or Rails.env.test?' do
       write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
       write_app_file(
         'config/initializers/cypress_on_rails.rb',
-        "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = !Rails.env.production? && ENV['CYPRESS'].present?\nend\n"
+        "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = Rails.env.test? && ENV['CYPRESS'].present?\nend\n"
       )
 
-      result = check_result(build_doctor(env: {}), :vcr)
+      both = check_result(build_doctor(rails_env: 'development', env: {}), :vcr)
+
+      write_app_file(
+        'config/initializers/cypress_on_rails.rb',
+        "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = Rails.env.test?\nend\n"
+      )
+      test_only = check_result(build_doctor(rails_env: 'development', env: {}), :vcr)
 
       aggregate_failures do
-        expect(result).to be_warn
-        expect(result.message).to include("gated on ENV['CYPRESS']")
-        expect(result.fix).to include('CYPRESS=1 bin/rails cypress_on_rails:doctor')
+        expect(both).to be_warn
+        expect(both.message).to include('conditionally gated')
+        expect(both.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+        expect(test_only).to be_warn
+        expect(test_only.fix).to include('RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+        expect(test_only.fix).not_to include('CYPRESS=1')
       end
     end
 
@@ -369,6 +428,26 @@ RSpec.describe CypressOnRails::Doctor do
       FileUtils.chmod(0o755, File.join(tmp_root, 'bin/rails'))
       config.server_readiness_path = 'up'
       expect(check_result(build_doctor, :server).message).to include("must start with '/'")
+    end
+
+    it 'fails for blank CYPRESS_RAILS_PORT, blank readiness path, invalid port, or socket EPERM errors' do
+      config.server_port = ''
+      expect(check_result(build_doctor, :server)).to be_fail
+
+      config.server_port = nil
+      config.server_readiness_path = nil
+      expect(check_result(build_doctor(env: { 'CYPRESS_RAILS_PORT' => '' }), :server)).to be_fail
+      expect(check_result(build_doctor(env: { 'CYPRESS_RAILS_READINESS_PATH' => '' }), :server)).to be_fail
+
+      config.server_readiness_path = ''
+      expect(check_result(build_doctor, :server)).to be_fail
+
+      config.server_readiness_path = '/'
+      config.server_port = 5017
+      allow(Socket).to receive(:tcp).and_raise(Errno::EPERM, 'Operation not permitted')
+      doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
+                                   middleware_stack: [CypressOnRails::Middleware], env: {})
+      expect(check_result(doctor, :server).message).to include('Errno::EPERM')
     end
 
     it 'passes when CYPRESS_RAILS_PORT is set and free, and fails for invalid ports or bind errors' do
@@ -518,7 +597,7 @@ RSpec.describe CypressOnRails::Doctor do
       write_app_file('config/puma.rb', "threads 1,\n        compute_threads\n")
       result = check_result(build_doctor(env: {}), :transactional_puma)
 
-      write_app_file('config/puma.rb', "ENV['TEST'] ? threads(1, 5) : threads(1, 1)\n")
+      write_app_file('config/puma.rb', "threads 1, 1\nENV['TEST'] && threads(1, 5)\n")
       embedded = check_result(build_doctor(env: {}), :transactional_puma)
 
       aggregate_failures do
@@ -596,6 +675,30 @@ RSpec.describe CypressOnRails::Doctor do
             end
           end.to output(a_string_starting_with('{').and(include('"ok": false', 'after_initialize failure'))).to_stdout
         end.to output("boot chatter\n").to_stderr
+      end
+    end
+
+    it 'redirects fd 1 STDOUT and Logger.new(STDOUT) to stderr in a real subprocess during JSON mode' do
+      script = <<~RUBY
+        require 'logger'
+        require 'rake'
+        Rake.application = Rake::Application.new
+        Rake::Task.define_task(:environment) do
+          STDOUT.puts('RAW_FD1_BOOT_NOISE')
+          Logger.new(STDOUT).info('LOGGER_FD1_BOOT_NOISE')
+        end
+        load #{File.expand_path('../../lib/tasks/cypress_on_rails.rake', __dir__).inspect}
+        Rake::Task['cypress_on_rails:doctor'].invoke('json')
+      RUBY
+      lib_dir = File.expand_path('../../lib', __dir__)
+      stdout, stderr, _status = Open3.capture3({ 'RAILS_ENV' => 'test' }, RbConfig.ruby, '-I', lib_dir, '-e', script,
+                                               chdir: tmp_root)
+
+      parsed = JSON.parse(stdout)
+      aggregate_failures do
+        expect(parsed['checks'].size).to eq(7)
+        expect(stderr).to include('RAW_FD1_BOOT_NOISE', 'LOGGER_FD1_BOOT_NOISE')
+        expect(stdout).not_to include('RAW_FD1_BOOT_NOISE', 'LOGGER_FD1_BOOT_NOISE')
       end
     end
   end
