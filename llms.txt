@@ -2,7 +2,7 @@
 
 > The Rails test bridge for Cypress and Playwright. E2E on Rails mounts a test-only Rack middleware so browser tests can run Rails app commands, FactoryBot factories, named scenarios, Devise login, email inspection, and VCR cassettes against a real Rails server. Install the 1.x gem as `cypress-on-rails` (thin alias gem `e2e_on_rails` available since v1.21.0; Ruby module `CypressOnRails` through 1.x).
 
-Canonical docs live at https://e2eonrails.com and this index publishes at https://e2eonrails.com/llms.txt (kept in sync with the repository root copy). AI coding agents working inside a host Rails app should start with the Agent User Guide below.
+Canonical docs live at https://e2eonrails.com. Per ADR-0002, this index targets https://e2eonrails.com/llms.txt (docs-site publication tracked in #230) with this canonical copy maintained at the repository root. AI coding agents working inside a host Rails app should start with the Agent User Guide below.
 
 ## Start Here
 

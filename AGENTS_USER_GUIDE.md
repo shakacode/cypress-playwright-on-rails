@@ -4,7 +4,7 @@ Operational guide for AI coding agents working inside a **host Rails application
 that uses **E2E on Rails** ("the Rails test bridge for Cypress and Playwright").
 
 - **Docs site:** [https://e2eonrails.com](https://e2eonrails.com)
-- **Machine-readable index:** [https://e2eonrails.com/llms.txt](https://e2eonrails.com/llms.txt) (also at repo root [`llms.txt`](llms.txt))
+- **Machine-readable index:** [`llms.txt`](llms.txt) at the repository root (publishing to [https://e2eonrails.com/llms.txt](https://e2eonrails.com/llms.txt) per ADR-0002)
 - **Gem name (1.x):** Install as `cypress-on-rails` (or the thin alias gem `e2e_on_rails` from v1.21.0; module namespace is `CypressOnRails` through 1.x and renames to `E2eOnRails` at 2.0).
 
 ---
@@ -16,7 +16,7 @@ Check these files before installing or writing a test:
 1. **Gemfile / Gemfile.lock:** Look for `cypress-on-rails` (or `e2e_on_rails`, which depends on `cypress-on-rails`).
 2. **Initializer:** Read `config/initializers/cypress_on_rails.rb` and note:
    - `c.install_folder` — where `e2e_helper.rb`, `app_commands/`, and runner configs live. The generator defaults to `e2e/`, unconfigured apps default to `spec/e2e`, and custom apps often use `test` or `spec/cypress`. **Always use the configured `install_folder`.** If no initializer exists yet, check existing scripts or CI workflows for a project-specific `--install_folder` before defaulting to `e2e`.
-   - `c.api_prefix` — defaults to `""`. When non-empty (for example `"/api"`), endpoints become `<api_prefix>/__e2e__/command`.
+   - `c.api_prefix` — defaults to `""`. When non-empty (for example `"/api"`), the middleware listens at `<api_prefix>/__e2e__/command`. Because the generator copies `support/on-rails.js` with hardcoded `/__e2e__/command`, verify whether `support/on-rails.js` (or an upstream proxy) adds the same prefix.
    - `c.use_middleware` — defaults to `!Rails.env.production?` since v1.21.0.
    - `c.middleware_token` — defaults to `ENV['CYPRESS_ON_RAILS_TOKEN']`. When set, requests must carry `X-Cypress-On-Rails-Token`.
    - `c.use_state_reset_middleware`, `c.use_vcr_middleware`, `c.use_vcr_use_cassette_middleware`.
@@ -26,7 +26,7 @@ Check these files before installing or writing a test:
 4. **Factory setup:** Inspect `<install_folder>/e2e_helper.rb` and `Gemfile`:
    - If `factory_bot_rails` is installed, `appFactories` calls `FactoryBot` using factory files configured in `e2e_helper.rb` (default: `spec/factories.rb` and `spec/factories/**/*.rb`).
    - If `factory_bot_rails` is absent, `e2e_helper.rb` falls back to `CypressOnRails::SimpleRailsFactory`, which maps `'post'` directly to `Post.create!(attributes)` (supports `create` and `create_list` without factory definitions). The first command logs `cannot load such file -- factory_bot_rails` (and `factory_girl_rails`); this fallback output is expected and harmless.
-5. **Legacy layout check (pre-v1.20.0):** If `e2e_helper.rb` or `app_commands/` sits inside `<install_folder>/cypress/` or `<install_folder>/playwright/`, the gem warns on boot. Place new files at `<install_folder>/` root.
+5. **Legacy layout check (pre-v1.20.0):** If `e2e_helper.rb` or `app_commands/` sits inside `<install_folder>/cypress/` or `<install_folder>/playwright/`, there is **no warning at Rails boot**. `CommandExecutor` only logs a deprecation warning when a command runs and falls back to the legacy `e2e_helper.rb`, and if `app_commands/` is also in the legacy subdirectory, `Middleware` returns a 404 before `CommandExecutor` ever runs. Place new files at `<install_folder>/` root.
 
 ---
 
@@ -59,7 +59,7 @@ bin/rails g cypress_on_rails:install --framework playwright
 | `--framework` | `cypress` | `cypress` or `playwright`. |
 | `--install_folder` | `e2e` | Root directory for `e2e_helper.rb`, `app_commands/`, and runner files. |
 | `--install_with` | `yarn` | `yarn`, `npm`, or `skip`. Match the app's lockfile (`--install_with=npm` for `package-lock.json`), or use `--install_with=skip` when the JS packages are already installed. |
-| `--api_prefix` | `""` | URL prefix mounted ahead of `/__e2e__/command` (for example `/api`). |
+| `--api_prefix` | `""` | URL prefix mounted ahead of `/__e2e__/command` (for example `/api`). Unless a proxy adds the prefix, also prefix `commandPath` (Playwright) or `/__e2e__/command` (Cypress) in `<install_folder>/<framework>/support/on-rails.js`. |
 | `--experimental` | `false` | Uncomments VCR middleware and `vcr_options` in the initializer. |
 
 For Playwright, install browser binaries if they are not already present:
@@ -120,7 +120,7 @@ Always reset state in `beforeEach`. Inspect `<install_folder>/app_commands/clean
 ### Factories (`appFactories` / `cy.appFactories`)
 
 Pass an array of tuples: `[method, factory_name, ...traits_or_count, attributes_hash]`.
-Supported methods are `create`, `create_list`, `build`, and `build_list` (`SimpleRailsFactory` supports `create` and `create_list`). `appFactories` resolves to an array of the created/built records serialized as JSON.
+Supported methods are `create`, `create_list`, `build`, and `build_list` (`SimpleRailsFactory` supports `create` and `create_list`). With `FactoryBot`, `appFactories` resolves to an array with one serialized record (or array of records for `create_list`) per tuple. Without `FactoryBot`, `SimpleRailsFactory.create` returns the created record, while `SimpleRailsFactory.create_list` returns the integer count (for example `[2]`), not the created records — use `create` tuples or `appEval` if you need created record IDs under `SimpleRailsFactory`.
 
 **Playwright example** (`<install_folder>/playwright/e2e/posts.spec.js`):
 
@@ -223,70 +223,60 @@ Always set `RAILS_ENV=test` so the Rake task and lifecycle hooks (`before_server
 
 ### Filtering to a Single Spec Headlessly
 
-`bin/rails playwright:run` and `bin/rails cypress:run` run the entire suite and do not forward single-spec CLI filter flags. To run **one spec file** headlessly without leaving an orphaned Rails server behind, start Rails with a `trap` cleanup, poll until ready, and run the runner directly from the directory that contains `node_modules` (usually the Rails app root, or `<install_folder>` if packages were installed there):
-
-**Playwright (single file, Chromium, single worker, concise stdout):**
+`bin/rails playwright:run` and `bin/rails cypress:run` run the entire suite and do not forward single-spec CLI filter flags. To run **one spec file** headlessly without colliding with an existing developer server (which could truncate the wrong database) or leaving an orphaned Rails process behind, allocate a free port, verify `SERVER_PID` is still alive after readiness succeeds, and run the runner from the directory containing `node_modules` (usually the Rails app root, or `<install_folder>` if packages were installed there):
 
 ```bash
-PORT=5017
+PORT=$(ruby -rsocket -e 's = TCPServer.new("127.0.0.1", 0); puts s.addr[1]; s.close')
+PID_FILE="tmp/pids/e2e_${PORT}.pid"
 RAILS_ENV=test CYPRESS=1 WEB_CONCURRENCY=0 \
-  bin/rails server -p "$PORT" -b 127.0.0.1 > log/e2e_server.log 2>&1 &
+  bin/rails server -p "$PORT" -b 127.0.0.1 -P "$PID_FILE" > log/e2e_server.log 2>&1 &
 SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -f "$PID_FILE"' EXIT
 
 READY=0
 for _ in $(seq 1 60); do
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    echo "Rails server exited before becoming ready:" >&2
+    cat log/e2e_server.log >&2
+    exit 1
+  fi
   # Replace / with /up if your app's root path returns 4xx.
-  if curl -sf "http://127.0.0.1:$PORT/" > /dev/null; then READY=1; break; fi
+  if curl -sf "http://127.0.0.1:$PORT/" > /dev/null && kill -0 "$SERVER_PID" 2>/dev/null; then
+    READY=1
+    break
+  fi
   sleep 0.5
 done
-test "$READY" -eq 1 || { cat log/e2e_server.log; exit 1; }
+test "$READY" -eq 1 || { cat log/e2e_server.log >&2; exit 1; }
 
+# Playwright (single file, Chromium, single worker, concise stdout):
 BASE_URL="http://127.0.0.1:$PORT" npx playwright test \
   --config <install_folder>/playwright.config.js \
   <install_folder>/playwright/e2e/posts.spec.js \
   --project=chromium \
   --workers=1 \
   --reporter=list
+
+# Or Cypress (single file, headless):
+# npx cypress run \
+#   --project <install_folder> \
+#   --config "baseUrl=http://127.0.0.1:$PORT" \
+#   --spec <install_folder>/cypress/e2e/posts.cy.js
 ```
 
-Pass `--grep "renders a factory-seeded post"` to run a single test case. Confirm `baseURL` in `<install_folder>/playwright.config.js` reads `process.env.BASE_URL` (or matches `$PORT`), because `support/on-rails.js` imports `baseURL` from that config file.
-
-**Cypress (single file, headless):**
-
-```bash
-PORT=5017
-RAILS_ENV=test CYPRESS=1 WEB_CONCURRENCY=0 \
-  bin/rails server -p "$PORT" -b 127.0.0.1 > log/e2e_server.log 2>&1 &
-SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
-
-READY=0
-for _ in $(seq 1 60); do
-  # Replace / with /up if your app's root path returns 4xx.
-  if curl -sf "http://127.0.0.1:$PORT/" > /dev/null; then READY=1; break; fi
-  sleep 0.5
-done
-test "$READY" -eq 1 || { cat log/e2e_server.log; exit 1; }
-
-npx cypress run \
-  --project <install_folder> \
-  --config "baseUrl=http://127.0.0.1:$PORT" \
-  --spec <install_folder>/cypress/e2e/posts.cy.js
-```
+For Playwright, pass `--grep "renders a factory-seeded post"` to run a single test case. Confirm `baseURL` in `<install_folder>/playwright.config.js` reads `process.env.BASE_URL` (the default generated config does), because `support/on-rails.js` imports `baseURL` from that config file.
 
 ### Exit Codes and Failure Artifacts
 
 - **Exit codes:** `0` means all tests passed; non-zero (`1` for `bin/rails playwright:run`, `bin/rails cypress:run`, and `npx playwright test`; failed test count or `1` for `npx cypress run`) means failure or runner error.
 - **Playwright outputs:**
-  - Stdout (use `--reporter=list` or `--reporter=line` for clean terminal logs).
-  - `test-results/` (or `outputDir` from `playwright.config.js`): screenshots, videos, and `trace.zip` on retry/failure (`npx playwright show-trace <path>`).
-  - `playwright-report/`: HTML report generated by the default `reporter: 'html'`.
+  - Stdout (use `--reporter=list` or `--reporter=line` for clean terminal logs; note that passing `--reporter=list` replaces the config's HTML reporter, so `playwright-report/` is only written when using the HTML reporter).
+  - The generated `playwright.config.js` sets `trace: 'on-first-retry'` with `retries: 0` locally (`2` in CI) and leaves screenshots and video off by default. To capture a trace on a local failure without retries, pass `--trace=retain-on-failure` (inspect under `test-results/` with `npx playwright show-trace <path>`).
 - **Cypress outputs:**
   - Stdout summary table and assertion errors.
   - `<install_folder>/cypress/screenshots/`: PNG screenshots captured automatically on headless failure.
   - `<install_folder>/cypress/videos/`: MP4 videos when video recording is enabled.
-- **Rails server logs:** Inspect `log/test.log` or the server's stdout/stderr for full Ruby backtraces logged by `CypressOnRails::CommandExecutor`.
+- **Rails server logs:** Inspect `log/test.log` or `log/e2e_server.log` for full Ruby backtraces logged by `CypressOnRails::CommandExecutor`.
 
 ---
 
@@ -299,7 +289,7 @@ npx cypress run \
 | `201` | `[result, ...]` (or `{"message":"Cannot convert to json"}` on `NoMethodError`) | Command(s) succeeded. `app()` / `cy.app()` unwraps `body[0]`. |
 | `500` | `{"message":"<error message>","class":"<RubyErrorClass>"}` | Ruby exception raised inside the command file (for example `ActiveRecord::RecordInvalid`, `NameError`, `KeyError` for an unregistered factory). Read `message`, `class`, and `log/test.log` for the backtrace. |
 | `404` | `{"message":"could not find command file: <install_folder>/app_commands/<name>.rb"}` | Missing command file or mismatched `c.install_folder`. Verify the file exists at `<install_folder>/app_commands/<name>.rb`. |
-| `404` | Standard Rails `RoutingError` / HTML 404 | Middleware is not mounted: check `c.use_middleware`, `ENV['CYPRESS']` gating, `c.api_prefix`, `c.use_vcr_middleware`, `c.use_state_reset_middleware`, and ensure `RAILS_ENV` is not `production`. |
+| `404` | Standard Rails `RoutingError` / HTML 404 | Either the middleware is not mounted (`c.use_middleware`, `ENV['CYPRESS']` gating, `c.use_vcr_middleware`, `c.use_state_reset_middleware`, or `RAILS_ENV=production`), **or** `c.api_prefix` is set in the initializer without updating `commandPath` / `/__e2e__/command` in `support/on-rails.js`. |
 | `403` | `{"message":"invalid or missing token"}` | Server expects `c.middleware_token` (`ENV['CYPRESS_ON_RAILS_TOKEN']`) in `X-Cypress-On-Rails-Token`. Export the same `CYPRESS_ON_RAILS_TOKEN` to both the Rails server and the test runner (or set it in `cypress.env.json`). |
 | `401` / `403` | Custom response body | Halted by a custom `c.before_request` hook in `config/initializers/cypress_on_rails.rb`. |
 
@@ -312,7 +302,7 @@ In Playwright (v1.22.0+), `appCommands` surfaces the server error directly as:
 
 The middleware executes arbitrary Ruby (`app_commands/` and `eval.rb`) and can truncate the database. Follow these guardrails unconditionally:
 
-1. **Never enable middleware in production.** Keep `c.use_middleware = !Rails.env.production?` (also the Rails library default since v1.21.0). Never set `c.use_middleware = true` in production. In non-Rails Rack apps (`config.ru`), `RACK_ENV=production` is **not** checked automatically — guard both `c.use_middleware` and `use CypressOnRails::Middleware` explicitly.
+1. **Never enable middleware in production.** Keep `c.use_middleware = !Rails.env.production?` (also the Rails library default since v1.21.0), and keep `c.use_vcr_middleware` and `c.use_vcr_use_cassette_middleware` gated off in production as well (`railtie.rb` mounts VCR middleware independently of `use_middleware`). Never set any of them to `true` in production. In non-Rails Rack apps (`config.ru`), `RACK_ENV=production` is **not** checked automatically — guard both `c.use_middleware` and `use CypressOnRails::Middleware` explicitly.
 2. **Use `middleware_token` whenever the server can be reached beyond localhost.** Set `c.middleware_token = ENV['CYPRESS_ON_RAILS_TOKEN']` (default) and export the same random secret to the Rails server and test runner:
    ```bash
    export CYPRESS_ON_RAILS_TOKEN=$(openssl rand -hex 16)

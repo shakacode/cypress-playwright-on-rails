@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+@AGENTS.md
+
 Tool-specific pointer for Claude Code in this repository.
 
 ## Source of Truth
