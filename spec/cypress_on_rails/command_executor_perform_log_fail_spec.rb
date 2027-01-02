@@ -35,15 +35,17 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform log_fail' do
     expect([saved.size, saved[-9..]]).to eq([10 * 1024 * 1024, 'last line'])
   end
 
-  it 'still saves the error when Rails does not log to a file' do
+  it 'still saves the error when the log cannot be read, and says why' do
+    allow(described_class.logger).to receive(:warn)
     run('title')
     expect(JSON.parse(File.read("#{log_folder}/title.json"))).to include('error' => 'boom')
-    expect(Dir.children(log_folder)).to eq(['title.json'])
+    expect(described_class.logger).to have_received(:warn).with(/could not save the server log: No such file/)
   end
 
-  it 'saves the error first, so a log that cannot be read does not lose it' do
-    Dir.mkdir("#{log_folder}/test.log")
+  it 'still saves the log when the error cannot be saved' do
+    File.write("#{log_folder}/test.log", "APPCLEANED\nfailed test\n")
+    Dir.mkdir("#{log_folder}/title.json")
     expect { run('title') }.to raise_error(Errno::EISDIR)
-    expect(JSON.parse(File.read("#{log_folder}/title.json"))).to include('error' => 'boom')
+    expect(File.read("#{log_folder}/title.log")).to eq("APPCLEANED\nfailed test\n")
   end
 end
