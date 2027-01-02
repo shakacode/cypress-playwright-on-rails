@@ -9,7 +9,7 @@ RSpec.describe CypressOnRails::SmartFactoryWrapper do
   end
 
   let(:time_now) { Time.now }
-  let(:mtime_hash) { {'file1.rb' => time_now, 'file2.rb' => time_now } }
+  let(:mtime_hash) { { 'file1.rb' => time_now, 'file2.rb' => time_now } }
   let(:files) { %w(file1.rb file2.rb) }
   let(:factory_double) do
     class_double(FactoryBot, create: nil, create_list: nil, build: nil, build_list: nil, 'definition_file_paths=': nil, reload: nil)
@@ -48,13 +48,13 @@ RSpec.describe CypressOnRails::SmartFactoryWrapper do
   end
 
   it 'it sends delegates create to the factory and symbolize keys' do
-    subject.create(:user, {'name' => "name"})
-    expect(factory_double).to have_received(:create).with(:user, {name: 'name'})
+    subject.create(:user, { 'name' => "name" })
+    expect(factory_double).to have_received(:create).with(:user, { name: 'name' })
   end
 
   it 'it sends delegates create to the factory and symbolize keys with trait' do
-    subject.create(:user, 'trait1', {'name' => "name"})
-    expect(factory_double).to have_received(:create).with(:user, :trait1, {name: 'name'})
+    subject.create(:user, 'trait1', { 'name' => "name" })
+    expect(factory_double).to have_received(:create).with(:user, :trait1, { name: 'name' })
   end
 
   it 'it sends delegates create to the factory and symbolize keys with only trait' do
@@ -73,13 +73,13 @@ RSpec.describe CypressOnRails::SmartFactoryWrapper do
   end
 
   it 'delegates build to the factory and symbolize keys' do
-    subject.build(:user, {'name' => "name"})
-    expect(factory_double).to have_received(:build).with(:user, {name: 'name'})
+    subject.build(:user, { 'name' => "name" })
+    expect(factory_double).to have_received(:build).with(:user, { name: 'name' })
   end
 
   it 'delegates build to the factory and symbolize keys with trait' do
-    subject.build(:user, 'trait1', {'name' => "name"})
-    expect(factory_double).to have_received(:build).with(:user, :trait1, {name: 'name'})
+    subject.build(:user, 'trait1', { 'name' => "name" })
+    expect(factory_double).to have_received(:build).with(:user, :trait1, { name: 'name' })
   end
 
   it 'delegates build to the factory and symbolize keys with only trait' do

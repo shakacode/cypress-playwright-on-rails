@@ -56,7 +56,7 @@ module CypressOnRails
       else
         args = {}
       end
-      factory.create(factory_name,*options.map(&:to_sym),args.symbolize_keys)
+      factory.create(factory_name, *options.map(&:to_sym), args.symbolize_keys)
     end
 
     def create_list(*args)
@@ -112,7 +112,7 @@ module CypressOnRails
     end
 
     def current_latest_mtime
-      files.map{|file| @file_system.mtime(file) }.max
+      files.map { |file| @file_system.mtime(file) }.max
     end
 
     def auto_reload

@@ -32,14 +32,6 @@ Gemspec/RequiredRubyVersion:
   Exclude:
     - 'alias_gem/e2e_on_rails.gemspec'
 
-# Offense count: 1
-# This cop supports safe autocorrection (--autocorrect).
-# Configuration parameters: EnforcedStyle.
-# SupportedStyles: leading, trailing
-Layout/DotPosition:
-  Exclude:
-    - 'spec/cypress_on_rails/simple_rails_factory_spec.rb'
-
 # Offense count: 2
 # This cop supports safe autocorrection (--autocorrect).
 Layout/ElseAlignment:
@@ -106,33 +98,6 @@ Layout/LineEndStringConcatenationIndentation:
   Exclude:
     - 'spec/cypress_on_rails/server_spec.rb'
 
-# Offense count: 4
-# This cop supports safe autocorrection (--autocorrect).
-Layout/SpaceAfterComma:
-  Exclude:
-    - 'lib/cypress_on_rails/command_executor.rb'
-    - 'lib/cypress_on_rails/simple_rails_factory.rb'
-    - 'lib/cypress_on_rails/smart_factory_wrapper.rb'
-
-# Offense count: 7
-# This cop supports safe autocorrection (--autocorrect).
-# Configuration parameters: AllowForAlignment, EnforcedStyleForExponentOperator, EnforcedStyleForRationalLiterals.
-# SupportedStylesForExponentOperator: space, no_space
-# SupportedStylesForRationalLiterals: space, no_space
-Layout/SpaceAroundOperators:
-  Exclude:
-    - 'spec/cypress_on_rails/middleware_spec.rb'
-
-# Offense count: 2
-# This cop supports safe autocorrection (--autocorrect).
-# Configuration parameters: EnforcedStyle, EnforcedStyleForEmptyBraces.
-# SupportedStyles: space, no_space
-# SupportedStylesForEmptyBraces: space, no_space
-Layout/SpaceBeforeBlockBraces:
-  Exclude:
-    - 'lib/cypress_on_rails/smart_factory_wrapper.rb'
-    - 'spec/cypress_on_rails/simple_rails_factory_spec.rb'
-
 # Offense count: 1
 # This cop supports safe autocorrection (--autocorrect).
 # Configuration parameters: EnforcedStyle.
@@ -140,36 +105,6 @@ Layout/SpaceBeforeBlockBraces:
 Layout/SpaceInLambdaLiteral:
   Exclude:
     - 'lib/cypress_on_rails/configuration.rb'
-
-# Offense count: 2
-# This cop supports safe autocorrection (--autocorrect).
-# Configuration parameters: EnforcedStyle, EnforcedStyleForEmptyBraces, SpaceBeforeBlockParameters.
-# SupportedStyles: space, no_space
-# SupportedStylesForEmptyBraces: space, no_space
-Layout/SpaceInsideBlockBraces:
-  Exclude:
-    - 'lib/cypress_on_rails/middleware.rb'
-    - 'lib/cypress_on_rails/smart_factory_wrapper.rb'
-
-# Offense count: 56
-# This cop supports safe autocorrection (--autocorrect).
-# Configuration parameters: EnforcedStyle, EnforcedStyleForEmptyBraces.
-# SupportedStyles: space, no_space, compact
-# SupportedStylesForEmptyBraces: space, no_space
-Layout/SpaceInsideHashLiteralBraces:
-  Exclude:
-    - 'lib/cypress_on_rails/middleware.rb'
-    - 'spec/cypress_on_rails/middleware_spec.rb'
-    - 'spec/cypress_on_rails/simple_rails_factory_spec.rb'
-    - 'spec/cypress_on_rails/smart_factory_wrapper_spec.rb'
-
-# Offense count: 6
-# This cop supports safe autocorrection (--autocorrect).
-# Configuration parameters: EnforcedStyle.
-# SupportedStyles: space, compact, no_space
-Layout/SpaceInsideParens:
-  Exclude:
-    - 'spec/cypress_on_rails/simple_rails_factory_spec.rb'
 
 # Offense count: 1
 # This cop supports safe autocorrection (--autocorrect).

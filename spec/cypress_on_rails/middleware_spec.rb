@@ -28,7 +28,7 @@ RSpec.describe CypressOnRails::Middleware do
 
       aggregate_failures do
         expect(response).to eq([201,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["[{\"id\":1,\"title\":\"some result\"}]"]])
         expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/seed.rb', nil)
       end
@@ -41,7 +41,7 @@ RSpec.describe CypressOnRails::Middleware do
 
       aggregate_failures do
         expect(response).to eq([201,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["[{\"id\":1,\"title\":\"some result\"}]"]])
         expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/seed.rb', nil)
       end
@@ -53,7 +53,7 @@ RSpec.describe CypressOnRails::Middleware do
 
       aggregate_failures do
         expect(response).to eq([201,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["[{\"id\":1,\"title\":\"some result\"}]"]])
         expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/seed.rb', ['my_options'])
       end
@@ -67,7 +67,7 @@ RSpec.describe CypressOnRails::Middleware do
 
       aggregate_failures do
         expect(response).to eq([201,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["{\"message\":\"Cannot convert to json\"}"]])
         expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/seed.rb', nil)
       end
@@ -79,24 +79,24 @@ RSpec.describe CypressOnRails::Middleware do
 
       aggregate_failures do
         expect(response).to eq([201,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["[{\"id\":1,\"title\":\"some result\"}]"]])
         expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/seed.rb', nil)
       end
     end
 
     it 'running multiple commands' do
-      env['rack.input'] = rack_input([{name: 'load_user'},
-                                      {name: 'load_sample', options: {'all' => 'true'}}])
+      env['rack.input'] = rack_input([{ name: 'load_user' },
+                                      { name: 'load_sample', options: { 'all' => 'true' } }])
       allow(file).to receive(:exist?).with('spec/e2e/app_commands/load_user.rb').and_return(true)
       allow(file).to receive(:exist?).with('spec/e2e/app_commands/load_sample.rb').and_return(true)
 
       aggregate_failures do
         expect(response).to eq([201,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["[{\"id\":1,\"title\":\"some result\"},{\"id\":1,\"title\":\"some result\"}]"]])
         expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/load_user.rb', nil)
-        expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/load_sample.rb', {'all' => 'true'})
+        expect(command_executor).to have_received(:perform).with('spec/e2e/app_commands/load_sample.rb', { 'all' => 'true' })
       end
     end
 
@@ -134,13 +134,13 @@ RSpec.describe CypressOnRails::Middleware do
     end
 
     it 'running multiple commands but one missing' do
-      env['rack.input'] = rack_input([{name: 'load_user'}, {name: 'load_sample'}])
+      env['rack.input'] = rack_input([{ name: 'load_user' }, { name: 'load_sample' }])
       allow(file).to receive(:exist?).with('spec/e2e/app_commands/load_user.rb').and_return(true)
       allow(file).to receive(:exist?).with('spec/e2e/app_commands/load_sample.rb').and_return(false)
 
       aggregate_failures do
         expect(response).to eq([404,
-                                {"Content-Type"=>"application/json"},
+                                { "Content-Type" => "application/json" },
                                 ["{\"message\":\"could not find command file: spec/e2e/app_commands/load_sample.rb\"}"]])
         expect(command_executor).to_not have_received(:perform)
       end
