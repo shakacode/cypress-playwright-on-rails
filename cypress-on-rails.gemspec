@@ -14,8 +14,7 @@ Gem::Specification.new do |s|
   # alias_gem/ is the separate e2e_on_rails wrapper gem (ADR-0001); it must not
   # be packaged into this gem.
   s.files         = `git ls-files`.split("\n").reject { |file| file.start_with?("alias_gem/") }
-  # bin/install-hooks is a repo-local dev tool, not a gem executable.
-  s.executables   = `git ls-files -- bin/*`.split("\n").map { |f| File.basename(f) } - ['install-hooks']
+  s.executables   = `git ls-files -- bin/*`.split("\n").map { |f| File.basename(f) }
   s.require_paths = ["lib"]
   s.add_dependency 'rack'
   s.add_development_dependency 'rake'

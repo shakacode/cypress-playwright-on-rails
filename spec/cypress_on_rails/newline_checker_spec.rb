@@ -43,16 +43,16 @@ RSpec.describe NewlineChecker do
       )
     end
 
-    # bin/install-hooks and .agents/shaka/bin/* are bare-named executables: they match
-    # no extension and no known basename, so a name-only rule left this gem's
-    # own scripts unchecked by the very task that enforces trailing newlines.
+    # script/check-docs-sidebar and .agents/shaka/bin/* are bare-named executables:
+    # they match no extension and no known basename, so a name-only rule left this
+    # gem's own scripts unchecked by the very task that enforces trailing newlines.
     it 'includes extensionless scripts identified by their shebang' do
-      write_file('bin/install-hooks', "#!/usr/bin/env ruby\nputs 1\n")
+      write_file('script/check-docs-sidebar', "#!/usr/bin/env bash\necho ok\n")
       write_file('.agents/shaka/bin/validate', "#!/usr/bin/env bash\nexit 0\n")
       write_file('script/deploy', "#!/bin/sh\necho hi\n")
 
       expect(described_class.text_files).to include(
-        'bin/install-hooks',
+        'script/check-docs-sidebar',
         '.agents/shaka/bin/validate',
         'script/deploy'
       )
@@ -125,7 +125,7 @@ RSpec.describe NewlineChecker do
         covered = described_class.text_files
 
         expect(covered).to include(
-          'bin/install-hooks',
+          'script/check-docs-sidebar',
           '.agents/shaka/bin/validate',
           '.agents/bin/lint'
         )
@@ -139,31 +139,41 @@ RSpec.describe NewlineChecker do
       expect(described_class.text_file?('Gemfile')).to be(true)
     end
 
-    # File.extname('.gitignore') is "", but the hook's `case $base in *.*)` test
-    # treats it as having an extension. Using "basename contains a dot" keeps
-    # Ruby and bash in agreement.
-    it 'treats dotfiles as extensioned, matching the shell test' do
+    it 'treats dotfiles as extensioned so they are not treated as extensionless scripts' do
       expect(described_class.extensionless?('.gitignore')).to be(false)
-      expect(described_class.extensionless?('bin/install-hooks')).to be(true)
+      expect(described_class.extensionless?('script/check-docs-sidebar')).to be(true)
     end
   end
 
-  # The same ERE drives both the tree walk in .text_files and the generated
-  # pre-commit hook, so the rake tasks and the hook cannot disagree on scope.
-  describe '.staged_file_pattern' do
-    subject(:pattern) { Regexp.new(described_class.staged_file_pattern) }
+  describe '.missing_final_newline_files' do
+    it 'flags in-scope files missing a trailing newline and skips valid or out-of-scope paths' do
+      write_file('Gemfile', 'source "https://rubygems.org"')
+      write_file('lib/ok.rb', "puts 1\n")
+      write_file('.agents/shaka/bin/validate', "#!/usr/bin/env bash\nexit 0")
+      write_file('LICENSE', 'MIT')
+      write_file('image.png', "\x89PNG\x1A")
+      write_file('specs_e2e/rails_6_1/config/no_newline.yml', 'key: value')
 
-    it 'matches every configured extension and extensionless basename' do
-      expect(pattern).to match('lib/example.rb')
-      expect(pattern).to match('Gemfile')
-      expect(pattern).to match('sub/dir/Rakefile')
-      expect(pattern).to match('Gemfile.lock')
+      result = described_class.missing_final_newline_files(
+        [
+          './Gemfile',
+          'lib/ok.rb',
+          '.agents/shaka/bin/validate',
+          'LICENSE',
+          'image.png',
+          'specs_e2e/rails_6_1/config/no_newline.yml',
+          'deleted_file.rb'
+        ]
+      )
+
+      expect(result).to eq(['Gemfile', '.agents/shaka/bin/validate'])
     end
 
-    it 'does not match unrelated paths' do
-      expect(pattern).not_to match('image.png')
-      expect(pattern).not_to match('MyGemfileHelper')
-      expect(pattern).not_to match('lib/examplerb')
+    it 'skips symlinks pointing to files missing a trailing newline' do
+      write_file('target.rb', 'puts 1')
+      File.symlink('target.rb', 'link.rb')
+
+      expect(described_class.missing_final_newline_files(['link.rb'])).to eq([])
     end
   end
 end

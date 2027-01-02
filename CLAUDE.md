@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **BEFORE EVERY COMMIT/PUSH:**
 
-1. **ALWAYS ensure files end with a newline character**
-2. **ALWAYS run tests before pushing**
+1. **ALWAYS ensure files end with a newline character** (`bundle exec rake check_newlines` / `fix_newlines`)
+2. **ALWAYS run RuboCop and tests before pushing** (`bundle exec rake ci`)
 
 These requirements are non-negotiable. CI will fail if not followed.
 
@@ -15,11 +15,15 @@ These requirements are non-negotiable. CI will fail if not followed.
 
 ### Essential Commands
 
-- **Install dependencies**: `bundle`
+- **Install dependencies**: `bundle install`
+- **Install Git hooks (optional, recommended)**: `lefthook install` (requires `lefthook` via `brew install lefthook` or `gem install lefthook`; see `CONTRIBUTING.md`)
 - **Run tests**:
   - Ruby tests: `bundle exec rspec`
-  - All tests: `bundle exec rake` (default task runs tests)
-- **⚠️ MANDATORY BEFORE GIT PUSH**: Ensure tests pass + ensure trailing newlines
+  - All tests: `bundle exec rake` (default task runs tests under `spec/`, excluding `specs_e2e/`)
+- **Lint & trailing newlines**:
+  - Check: `bundle exec rake lint check_newlines`
+  - Fix: `bundle exec rake lint:fix fix_newlines`
+- **⚠️ MANDATORY BEFORE GIT PUSH**: Run `bundle exec rake ci` (runs specs, RuboCop, and trailing-newline checks)
 
 ## Changelog
 

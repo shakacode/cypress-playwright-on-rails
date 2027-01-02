@@ -5,10 +5,11 @@ require 'find'
 # Single source of truth for "which files must end with a final newline".
 #
 # Both `rake check_newlines` / `rake fix_newlines` (see rakelib/lint.rake) and
-# the generated git pre-commit hook (see bin/install-hooks) derive their scope
-# from the constants below, so the two mechanisms cannot drift apart. If the
-# hook rejected a file the rake tasks could not repair, `bundle exec rake
-# fix_newlines` would be dead-end advice.
+# the Lefthook pre-commit hook (see lefthook.yml and
+# script/check_staged_newlines.rb) use this module directly, so the rake tasks
+# and the pre-commit hook cannot drift apart. If the hook rejected a file the
+# rake tasks could not repair, `bundle exec rake fix_newlines` would be
+# dead-end advice.
 module NewlineChecker
   MAX_FILE_SIZE = 10 * 1024 * 1024
 
@@ -42,20 +43,17 @@ module NewlineChecker
     Capfile
   ].freeze
 
-  # One POSIX ERE describing every checked path, derived from the two lists
-  # above. It is both the matcher used when walking the tree and the pattern
-  # interpolated into the generated pre-commit hook, so the rake tasks and the
-  # hook cannot disagree about which files are in scope.
+  # One pattern describing every checked path by extension or known basename.
   TEXT_FILE_PATTERN = [
     "(^|/)(#{EXTENSIONLESS_FILENAMES.map { |name| Regexp.escape(name) }.join('|')})$",
     "\\.(#{EXTENSIONS.join('|')})$"
   ].join('|').freeze
   TEXT_FILE_MATCHER = Regexp.new(TEXT_FILE_PATTERN)
 
-  # Bare-named executables (bin/install-hooks, .agents/shaka/bin/validate, ...) match
-  # neither list, so a name-based rule alone leaves this gem's own scripts
-  # unchecked. They are detected by their shebang instead, which also covers
-  # scripts added later without touching any hardcoded list.
+  # Bare-named executables (script/check-docs-sidebar, .agents/shaka/bin/validate,
+  # ...) match neither list, so a name-based rule alone leaves this gem's own
+  # scripts unchecked. They are detected by their shebang instead, which also
+  # covers scripts added later without touching any hardcoded list.
   #
   # The shebang test is gated on "basename contains no dot" so that only a
   # handful of files are ever opened; everything with an extension is decided by
@@ -64,16 +62,8 @@ module NewlineChecker
 
   module_function
 
-  # Interpolated into the generated pre-commit hook by bin/install-hooks.
-  def staged_file_pattern
-    TEXT_FILE_PATTERN
-  end
-
-  # Deliberately uses "no dot anywhere in the basename" rather than
-  # File.extname, so that it agrees exactly with the generated hook's
-  # `case "$base" in *.*)` test. File.extname('.gitignore') is "" while the
-  # shell pattern treats it as having an extension; that mismatch would let the
-  # two mechanisms disagree.
+  # Uses "no dot anywhere in the basename" rather than File.extname so that
+  # dotfiles like `.gitignore` are not treated as extensionless scripts.
   def extensionless?(path)
     !File.basename(path).include?('.')
   end
@@ -85,22 +75,32 @@ module NewlineChecker
   end
 
   # In scope when the path matches a known basename/extension, or when it is an
-  # extensionless script. Mirrored by is_text_candidate() in the generated hook.
+  # extensionless script.
   def text_file?(path, relative = path)
     return true if TEXT_FILE_MATCHER.match?(relative)
     return false unless extensionless?(relative)
 
-    File.file?(path) && shebang?(path)
-  end
-
-  # Space-separated excluded prefixes for the generated pre-commit hook.
-  # None of EXCLUDED_DIRS contain whitespace, so this round-trips safely.
-  def staged_excluded_prefixes
-    EXCLUDED_DIRS.join(' ')
+    !File.symlink?(path) && File.file?(path) && shebang?(path)
   end
 
   def excluded?(filepath)
     EXCLUDED_DIRS.any? { |dir| filepath.start_with?(dir) }
+  end
+
+  def checkable_file?(path, relative = path)
+    return false if excluded?(relative)
+    return false unless text_file?(path, relative)
+
+    !File.symlink?(path) && File.file?(path) && File.size(path) < MAX_FILE_SIZE && !binary_file?(path)
+  end
+
+  def missing_final_newline_files(paths)
+    paths.filter_map do |path|
+      relative = path.delete_prefix('./')
+      next unless checkable_file?(path, relative)
+
+      relative if missing_final_newline?(path)
+    end
   end
 
   def binary_file?(filepath)
@@ -138,10 +138,7 @@ module NewlineChecker
         next
       end
 
-      next unless text_file?(path, relative)
-      next unless File.file?(path) && File.size(path) < MAX_FILE_SIZE && !binary_file?(path)
-
-      files << relative
+      files << relative if checkable_file?(path, relative)
     end
 
     files
