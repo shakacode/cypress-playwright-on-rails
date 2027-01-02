@@ -1,5 +1,5 @@
 # This file is called when a cypress spec fails and allows for extra logging to be captured
-filename = command_options.fetch('runnable_full_title', 'no title').gsub(/[^[:print:]]/, '').tr('/', '-')
+filename = command_options.fetch('runnable_full_title', 'no title').gsub(/[^[:print:]]/, '').gsub('/', '%2F')
 
 # save the log since the last "APPCLEANED", which clean.rb logs, reading back at most 10 MB
 begin

@@ -25,7 +25,7 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform log_fail' do
   it 'saves only the log since the last clean, whatever the test title contains' do
     File.write("#{log_folder}/test.log", "first test\nAPPCLEANED\nsecond test\nAPPCLEANED\nfailed test\n")
     run("GET /orders doesn't fail")
-    expect(File.read("#{log_folder}/GET -orders doesn't fail.log")).to eq("APPCLEANED\nfailed test\n")
+    expect(File.read("#{log_folder}/GET %2Forders doesn't fail.log")).to eq("APPCLEANED\nfailed test\n")
   end
 
   it 'saves the last 10 MB when nothing logged a clean' do
