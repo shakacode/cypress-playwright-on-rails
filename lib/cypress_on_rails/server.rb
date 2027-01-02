@@ -35,6 +35,8 @@ module CypressOnRails
     # name this listener's port; see #server_port_reference_pattern.
     PORT_BIND_FAILURE_PATTERN = /Address already in use|EADDRINUSE/i.freeze
 
+    Info = Struct.new(:host, :port, :pid, :pgid, :base_url, keyword_init: true)
+
     attr_reader :host, :port, :framework, :install_folder
 
     def initialize(options = {})
@@ -51,18 +53,53 @@ module CypressOnRails
       @install_folder = options[:install_folder] || config.install_folder || detect_install_folder
       @transactional = options.fetch(:transactional, config.transactional_server)
       # Process management: track PID and process group for proper cleanup
-      @server_pid = nil
-      @server_pgid = nil
+      @server_pid = @server_pgid = nil
+    end
+
+    # Starts the managed Rails server, yields a frozen Server::Info describing
+    # the bound server, returns the block's result, and guarantees process-group
+    # shutdown with Configuration#server_shutdown_timeout in an ensure.
+    def with_server
+      raise ArgumentError, 'with_server requires a block' unless block_given?
+
+      config = CypressOnRails.configuration
+      run_hook(config.before_server_start)
+      ENV['CYPRESS'] = '1'
+      ENV['RAILS_ENV'] ||= 'test'
+      begin
+        spawn_server
+      rescue StandardError
+        ENV.delete('CYPRESS')
+        raise
+      end
+
+      timeout_result, stop_result, result = nil
+      begin
+        timeout_result = wait_for_server_with_bind_retry
+        unless timeout_result
+          run_hook(config.after_server_start)
+          puts "Rails server started on #{base_url}"
+          if @transactional && defined?(ActiveRecord::Base)
+            ActiveRecord::Base.connection.begin_transaction(joinable: false)
+            run_hook(config.after_transaction_start)
+          end
+          result = yield Info.new(host: host, port: port, pid: @server_pid, pgid: @server_pgid, base_url: base_url).freeze
+        end
+      ensure
+        stop_result = teardown_server(config)
+      end
+
+      raise server_start_timeout_failure(timeout_result[:timeout], timeout_result[:status], stop_result) if timeout_result
+
+      result
     end
 
     def open
-      start_server do
-        run_command(open_command, "Opening #{framework} test runner")
-      end
+      with_server { run_command(open_command, "Opening #{framework} test runner") }
     end
 
     def run
-      start_server do
+      with_server do
         result = run_command(run_command_args, "Running #{framework} tests")
         exit(result ? 0 : 1)
       end
@@ -128,64 +165,28 @@ module CypressOnRails
       socket.close
     end
 
-    def start_server(&block)
-      config = CypressOnRails.configuration
-      
-      run_hook(config.before_server_start)
-      
-      ENV['CYPRESS'] = '1'
-      ENV['RAILS_ENV'] ||= 'test'
-      
-      begin
-        spawn_server
-      rescue StandardError
-        ENV.delete('CYPRESS')
-        raise
-      end
-
-      timeout_result = nil
+    def teardown_server(config)
       stop_result = nil
       begin
-        timeout_result = wait_for_server_with_bind_retry
-        unless timeout_result
-          run_hook(config.after_server_start)
-
-          puts "Rails server started on #{base_url}"
-
-          if @transactional && defined?(ActiveRecord::Base)
-            ActiveRecord::Base.connection.begin_transaction(joinable: false)
-            run_hook(config.after_transaction_start)
-          end
-
-          yield
-        end
-      ensure
         run_hook(config.before_server_stop)
-
-        if @transactional && defined?(ActiveRecord::Base)
-          ActiveRecord::Base.connection.rollback_transaction if ActiveRecord::Base.connection.transaction_open?
-        end
-        
+        ActiveRecord::Base.connection.rollback_transaction if @transactional && defined?(ActiveRecord::Base) && ActiveRecord::Base.connection.transaction_open?
+      ensure
         # @server_pid rather than the first pid: a bind-race retry respawns.
         stop_result = stop_server(@server_pid)
         ENV.delete('CYPRESS')
       end
-
-      raise server_start_timeout_failure(timeout_result[:timeout], timeout_result[:status], stop_result) if timeout_result
+      stop_result
     end
 
     def spawn_server
-      rails_args = if File.exist?('bin/rails')
-        ['bin/rails']
-      else
-        ['bundle', 'exec', 'rails']
-      end
+      rails_args = File.exist?('bin/rails') ? ['bin/rails'] : ['bundle', 'exec', 'rails']
 
       server_args = rails_args + ['server', '-p', port.to_s, '-b', host]
 
       puts "Starting Rails server: #{server_args.join(' ')}"
 
       @server_command = server_args
+      @server_pid = @server_pgid = nil
       @server_exit_status = nil
       @server_status_unavailable = false
       @server_stopped = false
@@ -719,9 +720,7 @@ module CypressOnRails
     end
 
     def run_hook(hook)
-      if hook && hook.respond_to?(:call)
-        hook.call
-      end
+      hook.call if hook.respond_to?(:call)
     end
   end
 end

@@ -228,19 +228,19 @@ The endpoints are `/__e2e__/command` (plus the deprecated `/__cypress__/command`
 VCR `insert`/`eject` endpoints, and the state reset endpoints
 (`/__cypress__/reset_state`, `/cypress_rails_reset_state`).
 
-**Defaults.** The library default for `use_middleware` is now "everywhere except
-`Rails.env.production?`". It is resolved lazily, when the middleware would be mounted,
-so it does not depend on load order: an app that configures the gem by hand still gets
-the right answer. The generated initializer keeps the explicit
+**Defaults.** The library default for `use_middleware` is "everywhere except
+production". When Rails is loaded and `Rails.env` is set, it reads `Rails.env`;
+otherwise it falls back to `RACK_ENV` and `RAILS_ENV`, so plain Rack apps running
+with `RACK_ENV=production` also resolve to disabled by default. The default is
+resolved lazily when `use_middleware?` is checked, so it does not depend on load
+order. The generated initializer keeps the explicit
 `c.use_middleware = !Rails.env.production?` line. An explicit value always wins, so
 setting `c.use_middleware = true` in production re-enables remote code execution — don't.
 
-**The default only reads `Rails.env`, so plain rack apps must opt out themselves.**
-Without Rails there is nothing for the default to inspect — `RACK_ENV=production` is
-**not** consulted, and the default resolves to enabled. The railtie is also the only
+**Plain rack apps must still mount conditionally.** The railtie is the only
 thing that applies `use_middleware?`, so mounting `CypressOnRails::Middleware` yourself
-in `config.ru` bypasses the check even when it is set to `false`. Outside Rails, set
-`c.use_middleware` explicitly and mount conditionally, as the
+in `config.ru` bypasses the check even when it resolves to `false`. Outside Rails,
+guard the `use` call with `if CypressOnRails.configuration.use_middleware?`, as the
 [rack example](#usage-with-other-rack-applications) does.
 
 **Parallel workers sharing one database.** The state reset endpoints truncate every
@@ -786,6 +786,24 @@ release resources on shutdown. Lower it to fail faster in CI. After `KILL` the
 server is given a further fixed 5 second grace to be reaped, so a stop can
 never take longer than `server_shutdown_timeout + 5` seconds.
 
+### Running a custom runner with `with_server`
+
+To drive the managed Rails server from your own script or test runner without
+shelling out to Cypress or Playwright, use `CypressOnRails::Server#with_server`.
+It starts the server, yields a frozen `CypressOnRails::Server::Info` object
+exposing `host`, `port`, `base_url`, `pid`, and `pgid`, returns the block's
+value, and stops the server process group in an `ensure` using
+`server_shutdown_timeout` (including when the block raises):
+
+```ruby
+require 'cypress_on_rails/server'
+
+CypressOnRails::Server.new(host: '127.0.0.1').with_server do |info|
+  # info.base_url reflects the actual bound port, including after a bind-race retry
+  system({ 'BASE_URL' => info.base_url }, 'bin/my-e2e-runner')
+end
+```
+
 ## `before_request` configuration
 
 You may perform any custom action before running a CypressOnRails command, such as authentication, or sending metrics.  Please set `before_request` as part of the CypressOnRails configuration.
@@ -844,9 +862,8 @@ require File.expand_path('my_app', File.dirname(__FILE__))
 require 'cypress_on_rails/middleware'
 CypressOnRails.configure do |c|
   c.cypress_folder = File.expand_path("#{__dir__}/test/cypress")
-  # There is no Rails.env out here, so the production-safe default cannot decide
-  # for you. The middleware runs arbitrary ruby: say when it is allowed.
-  c.use_middleware = ENV['RACK_ENV'] != 'production'
+  # By default `use_middleware?` returns false when RACK_ENV or RAILS_ENV is
+  # "production" (and true otherwise). Set `c.use_middleware` to override it.
 end
 # Mounting the middleware directly bypasses `use_middleware?`, so check it here.
 use CypressOnRails::Middleware if CypressOnRails.configuration.use_middleware?

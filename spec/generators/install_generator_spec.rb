@@ -41,6 +41,7 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
 
       content = File.read(initializer_path)
       # Should point to e2e, not e2e/cypress
+      expect(content).to include('if defined?(CypressOnRails) && CypressOnRails.respond_to?(:configure)')
       expect(content).to include('c.install_folder = File.expand_path("#{__dir__}/../../e2e")')
     end
 

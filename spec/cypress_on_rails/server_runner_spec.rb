@@ -20,7 +20,7 @@ RSpec.describe CypressOnRails::Server do
   def runner(framework: :playwright, install_folder: 'e2e')
     server = described_class.new(framework: framework, host: '127.0.0.1', port: 4321,
                                  install_folder: install_folder)
-    allow(server).to receive(:start_server) do |&block|
+    allow(server).to receive(:with_server) do |&block|
       # Startup can reselect the port after a bind race.
       server.instance_variable_set(:@port, 5432)
       block.call

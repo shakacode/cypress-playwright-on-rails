@@ -16,7 +16,7 @@
 # out-of-process server: the transaction belongs to *this* process, so rolling
 # it back does not undo anything the server wrote. See the final check.
 #
-# Run with: RAILS_MAX_THREADS=3 bin/rails runner script/transactional_server_smoke_test.rb
+# Run with: RAILS_ENV=test RAILS_MAX_THREADS=3 bin/rails runner script/transactional_server_smoke_test.rb
 
 require 'cypress_on_rails/server'
 require 'json'
@@ -61,6 +61,15 @@ def reset_state(base)
   http_get(base, '/cypress_rails_reset_state')
 end
 
+def process_group_alive?(pgid)
+  Process.kill(0, -pgid)
+  true
+rescue Errno::ESRCH
+  false
+rescue Errno::EPERM
+  true
+end
+
 if EXPECTED_THREADS < 2
   abort "This smoke test must run with RAILS_MAX_THREADS > 1, got #{EXPECTED_THREADS}"
 end
@@ -72,6 +81,7 @@ CypressOnRails.configure do |config|
 end
 
 server = CypressOnRails::Server.new(host: '127.0.0.1')
+server_pgid = nil
 spec_one_titles = %w[smoke-spec-one-a smoke-spec-one-b smoke-spec-one-c]
 spec_two_title = 'smoke-spec-two-a'
 
@@ -80,15 +90,12 @@ puts "-- transactional server smoke test (RAILS_MAX_THREADS=#{EXPECTED_THREADS},
 
 begin
   Timeout.timeout(TIME_BUDGET) do
-    # start_server is the private core that boots the server, opens the
-    # transactional_server transaction and guarantees shutdown. The public
-    # entry points (#open / #run) additionally shell out to Cypress or
-    # Playwright, which is not what we want to exercise here.
-    server.send(:start_server) do
-      # Derive the URL only once the server is ready: an auto-selected port
-      # that loses the final bind race is re-selected and the server respawned,
-      # so the port this run ends up on is not necessarily the first one.
-      base_url = server.send(:base_url)
+    # with_server boots the server, opens the transactional_server transaction,
+    # yields the bound server info (after any bind-race retry), and guarantees
+    # process-group shutdown on exit.
+    server.with_server do |server_info|
+      server_pgid = server_info.pgid
+      base_url = server_info.base_url
 
       report(failures, 'the transactional_server transaction was opened', transaction_opened)
 
@@ -144,9 +151,9 @@ end
 
 puts '-- after shutdown'
 # The whole group has to be gone, not just its former leader: a surviving
-# member would keep the port and contaminate later CI steps. The predicate
-# signals the group (negative pgid) and is false when no group was recorded.
-report(failures, 'server process group is gone', !server.send(:process_group_exists?))
+# member would keep the port and contaminate later CI steps.
+report(failures, 'server process group was recorded', !server_pgid.nil?)
+report(failures, 'server process group is gone', server_pgid ? !process_group_alive?(server_pgid) : false)
 
 # transactional_server rolls back a transaction held by *this* process. The
 # server has its own process and its own connections, so its committed writes

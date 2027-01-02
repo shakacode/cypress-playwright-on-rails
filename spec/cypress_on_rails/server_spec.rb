@@ -983,6 +983,145 @@ RSpec.describe CypressOnRails::Server do
     end
   end
 
+  describe '#with_server' do
+    let(:server) { described_class.new(host: '127.0.0.1', port: 4321) }
+
+    before do
+      allow($stdout).to receive(:write)
+      allow($stderr).to receive(:write)
+    end
+
+    def spawn_live_child
+      allow(server).to receive(:spawn) do |*_command, **options|
+        Process.spawn(RbConfig.ruby, '-e', 'STDERR.write("Listening\n"); sleep 30', **options)
+      end
+    end
+
+    def spawn_term_ignoring_child_for(target_server)
+      allow(target_server).to receive(:spawn) do |*_command, **options|
+        script = "Signal.trap('TERM') {}; STDERR.write(\"trap installed\\n\"); loop { sleep 1 }"
+        Process.spawn(RbConfig.ruby, '-e', script, **options)
+      end
+    end
+
+    it 'raises ArgumentError without starting the server when called without a block' do
+      before_start = spy('before server start', call: nil)
+      allow(CypressOnRails.configuration).to receive(:before_server_start).and_return(before_start)
+      allow(server).to receive(:spawn)
+
+      expect { server.with_server }.to raise_error(ArgumentError, /requires a block/)
+      expect(before_start).not_to have_received(:call)
+      expect(server).not_to have_received(:spawn)
+      expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
+    it 'yields frozen server info, returns the block result, and stops the process group on normal exit' do
+      spawn_live_child
+      allow(server).to receive(:server_responding?).and_return(true)
+      yielded = nil
+
+      result = server.with_server do |info|
+        yielded = info
+        expect(server.send(:process_group_exists?)).to be(true)
+        :custom_runner_result
+      end
+
+      expect(result).to eq(:custom_runner_result)
+      expect(yielded).to be_frozen
+      expect(yielded.to_h).to eq(
+        host: '127.0.0.1',
+        port: 4321,
+        pid: yielded.pid,
+        pgid: yielded.pid,
+        base_url: 'http://127.0.0.1:4321'
+      )
+      expect(yielded.pid).to be_a(Integer)
+      expect(server.send(:process_group_exists?)).to be(false)
+      expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
+    it 'yields the rebound port, base_url, pid, and pgid after a lost bind race' do
+      CypressOnRails.configuration.server_port = nil
+      auto_server = described_class.new(host: '127.0.0.1')
+      spawns = 0
+      pids = []
+      allow(auto_server).to receive(:spawn) do |*command, **options|
+        spawns += 1
+        port = command[command.index('-p') + 1]
+        script = if spawns == 1
+          %{STDERR.puts('Address already in use - bind(2) for "127.0.0.1" port #{port}'); exit 1}
+        else
+          'STDERR.write("Listening\n"); sleep 30'
+        end
+        Process.spawn(RbConfig.ruby, '-e', script, **options).tap { |pid| pids << pid }
+      end
+      allow(auto_server).to receive(:server_responding?) { spawns >= 2 }
+
+      yielded = nil
+      auto_server.with_server { |info| yielded = info }
+
+      expect(spawns).to eq(2)
+      expect(yielded.port).to eq(auto_server.port)
+      expect(yielded.base_url).to eq("http://127.0.0.1:#{auto_server.port}")
+      expect(yielded.pid).to eq(pids.last)
+      expect(yielded.pgid).to eq(pids.last)
+    end
+
+    it 'stops the server, runs before_server_stop, and propagates the exception when the block raises' do
+      before_stop = spy('before server stop', call: nil)
+      allow(CypressOnRails.configuration).to receive(:before_server_stop).and_return(before_stop)
+      spawn_live_child
+      allow(server).to receive(:server_responding?).and_return(true)
+
+      expect do
+        server.with_server { raise 'runner failed' }
+      end.to raise_error(RuntimeError, 'runner failed')
+
+      expect(before_stop).to have_received(:call).once
+      expect(server.send(:process_group_exists?)).to be(false)
+      expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
+    it 'still stops the server when before_server_stop raises' do
+      allow(CypressOnRails.configuration).to receive(:before_server_stop).and_return(-> { raise 'stop hook failed' })
+      spawn_live_child
+      allow(server).to receive(:server_responding?).and_return(true)
+
+      expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'stop hook failed')
+
+      expect(server.send(:process_group_exists?)).to be(false)
+      expect(ENV.fetch('CYPRESS', nil)).to be_nil
+    end
+
+    it 'escalates to KILL within server_shutdown_timeout when the block raises against a TERM-ignoring server' do
+      shutdown_timeout = 0.5
+      CypressOnRails.configuration.server_shutdown_timeout = shutdown_timeout
+      trap_installed = Queue.new
+      allow(server).to receive(:capture_server_output).and_wrap_original do |original, output, token = nil|
+        (token ? original.call(output, token) : original.call(output)).tap { trap_installed << true }
+      end
+      allow(server).to receive(:server_responding?).and_return(true)
+      spawn_term_ignoring_child_for(server)
+
+      yielded_pid = nil
+      Timeout.timeout(shutdown_timeout + 5) do
+        expect do
+          server.with_server do |info|
+            yielded_pid = info.pid
+            trap_installed.pop
+            raise 'boom after trap installed'
+          end
+        end.to raise_error(RuntimeError, 'boom after trap installed')
+      end
+
+      status = server.instance_variable_get(:@server_exit_status)
+      expect(status).to be_a(Process::Status)
+      expect(status.termsig).to eq(Signal.list.fetch('KILL'))
+      expect(server.send(:process_exists?, yielded_pid)).to be(false)
+      expect(server.send(:process_group_exists?)).to be(false)
+    end
+  end
+
   describe 'test runner environment' do
     before { allow($stdout).to receive(:write) }
 
