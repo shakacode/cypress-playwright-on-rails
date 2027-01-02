@@ -62,11 +62,13 @@ bin/rails g cypress_on_rails:install --framework playwright
 | `--api_prefix` | `""` | URL prefix mounted ahead of `/__e2e__/command` (for example `/api`). Unless a proxy adds the prefix, also prefix `commandPath` (Playwright) or `/__e2e__/command` (Cypress) in `<install_folder>/<framework>/support/on-rails.js`. |
 | `--experimental` | `false` | Uncomments VCR middleware and `vcr_options` in the initializer. |
 
-For Playwright, install browser binaries if they are not already present:
+For Playwright, install the browser binaries required by the generated `playwright.config.js` (`chromium`, `firefox`, and `webkit`) if they are not already present:
 
 ```bash
-npx playwright install chromium
+npx playwright install
 ```
+
+If you only run single-browser checks with `--project=chromium` (or restrict `projects` in `playwright.config.js`), `npx playwright install chromium` is sufficient.
 
 ### Generated Directory Layout
 
@@ -223,7 +225,7 @@ Always set `RAILS_ENV=test` so the Rake task and lifecycle hooks (`before_server
 
 ### Filtering to a Single Spec Headlessly
 
-`bin/rails playwright:run` and `bin/rails cypress:run` run the entire suite and do not forward single-spec CLI filter flags. To run **one spec file** headlessly without colliding with an existing developer server (which could truncate the wrong database) or leaving an orphaned Rails process behind, allocate a free port, verify `SERVER_PID` is still alive after readiness succeeds, and run the runner from the directory containing `node_modules` (usually the Rails app root, or `<install_folder>` if packages were installed there):
+`bin/rails playwright:run` and `bin/rails cypress:run` run the entire suite and do not forward single-spec CLI filter flags. To run **one spec file** headlessly without colliding with an existing developer server (which could truncate the wrong database) or leaving an orphaned Rails process behind, run this snippet from the **Rails app root** as a script or inside a subshell `( ... )` so `trap ... EXIT` stops the server cleanly:
 
 ```bash
 PORT=$(ruby -rsocket -e 's = TCPServer.new("127.0.0.1", 0); puts s.addr[1]; s.close')
@@ -241,7 +243,7 @@ for _ in $(seq 1 60); do
     exit 1
   fi
   # Replace / with /up if your app's root path returns 4xx.
-  if curl -sf "http://127.0.0.1:$PORT/" > /dev/null && kill -0 "$SERVER_PID" 2>/dev/null; then
+  if curl -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:$PORT/" > /dev/null && kill -0 "$SERVER_PID" 2>/dev/null; then
     READY=1
     break
   fi
@@ -263,6 +265,8 @@ BASE_URL="http://127.0.0.1:$PORT" npx playwright test \
 #   --config "baseUrl=http://127.0.0.1:$PORT" \
 #   --spec <install_folder>/cypress/e2e/posts.cy.js
 ```
+
+If `node_modules` lives inside `<install_folder>` rather than the Rails app root, keep the Rails server lines at the app root and run the runner command from `<install_folder>` with relative paths (for example `(cd <install_folder> && BASE_URL="http://127.0.0.1:$PORT" npx playwright test --config playwright.config.js playwright/e2e/posts.spec.js --project=chromium --workers=1 --reporter=list)` or `(cd <install_folder> && npx cypress run --config "baseUrl=http://127.0.0.1:$PORT" --spec cypress/e2e/posts.cy.js)`).
 
 For Playwright, pass `--grep "renders a factory-seeded post"` to run a single test case. Confirm `baseURL` in `<install_folder>/playwright.config.js` reads `process.env.BASE_URL` (the default generated config does), because `support/on-rails.js` imports `baseURL` from that config file.
 
@@ -313,7 +317,7 @@ The middleware executes arbitrary Ruby (`app_commands/` and `eval.rb`) and can t
    - A blank string (`""`) counts as unset and disables the check; `true` raises `ArgumentError`.
 3. **Bind locally.** Use `127.0.0.1` or `localhost`, not `0.0.0.0`, for local and agent test runs.
 4. **Protect development data.** Run tests with `RAILS_ENV=test` (or switch `database.yml` to the test database when `ENV['CYPRESS']` is set). See [Environments and Code Reloading](https://e2eonrails.com/docs/ENVIRONMENTS).
-5. **Avoid shared-database races.** `app('clean')` and `appResetState()` truncate tables. Run with `--workers=1` on a single database, or disable `c.use_state_reset_middleware = false` and isolate databases/cleanup per worker.
+5. **Avoid shared-database races.** `app('clean')` and `appResetState()` truncate tables. Run with `--workers=1` on a single database, or set `c.use_state_reset_middleware = false` and isolate databases/cleanup per worker.
 
 ---
 
