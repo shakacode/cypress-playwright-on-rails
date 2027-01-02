@@ -2,6 +2,28 @@
 
 This guide addresses common issues and questions when using cypress-playwright-on-rails.
 
+## First Step: Run the Doctor Task
+
+Before debugging manually, run the built-in diagnostic task:
+
+```bash
+bin/rails cypress_on_rails:doctor
+
+# Structured JSON output for scripts and coding agents (exits non-zero on any ❌ check)
+DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
+# or
+bin/rails cypress_on_rails:doctor -- --json
+```
+
+The task checks:
+1. Initializer presence and syntax (`config/initializers/cypress_on_rails.rb`)
+2. Middleware mounting in `Rails.application.middleware` (and warns loudly in production)
+3. `install_folder` root layout (`e2e_helper.rb` and `app_commands/`, detecting pre-1.20.0 nested layouts)
+4. VCR middleware consistency (detecting VCR calls when neither VCR middleware is enabled, or when both are enabled)
+5. Server bootability (`bin/rails`, port availability / `CYPRESS_RAILS_PORT`, and readiness path when a server is already running)
+6. Cypress or Playwright binary resolution from `package.json` with installed versions
+7. `transactional_server` combined with multi-threaded `config/puma.rb` (`threads > 1`)
+
 ## Table of Contents
 - [VCR Integration Issues](#vcr-integration-issues)
 - [Playwright Support](#playwright-support)

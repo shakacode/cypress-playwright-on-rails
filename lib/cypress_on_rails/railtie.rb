@@ -6,6 +6,7 @@ module CypressOnRails
   class Railtie < Rails::Railtie
     rake_tasks do
       load 'tasks/cypress.rake'
+      load 'tasks/cypress_on_rails.rake'
     end
     initializer :setup_cypress_middleware, after: :load_config_initializers do |app|
       if CypressOnRails.configuration.use_middleware?

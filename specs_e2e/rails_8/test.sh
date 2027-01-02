@@ -24,6 +24,14 @@ rm -vf test/cypress/e2e/rails_examples/using_vcr.cy.js
 cp -fv e2e_specs/cypress/force_login.cy.js test/cypress/e2e/
 cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/
 
+echo '-- cypress_on_rails:doctor'
+RAILS_MAX_THREADS=1 bundle exec ./bin/rails cypress_on_rails:doctor
+RAILS_MAX_THREADS=1 DOCTOR_JSON=1 bundle exec ./bin/rails cypress_on_rails:doctor | ruby -rjson -e '
+  report = JSON.parse($stdin.read)
+  non_ok = report.fetch("checks").reject { |check| check["status"] == "ok" }
+  abort("Expected all doctor checks to pass with ok, got: #{non_ok.inspect}") unless report["ok"] && non_ok.empty?
+'
+
 echo '-- transactional server smoke test (Puma with more than one thread)'
 # Boots a real server through CypressOnRails::Server with transactional_server
 # enabled, drives concurrent writes and /cypress_rails_reset_state between two
