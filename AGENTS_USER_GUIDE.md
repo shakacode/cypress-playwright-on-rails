@@ -18,7 +18,7 @@ Check these files before installing or writing a test:
    - `c.install_folder` — where `e2e_helper.rb`, `app_commands/`, and runner configs live. The generator defaults to `e2e/`, unconfigured apps default to `spec/e2e`, and custom apps often use `test` or `spec/cypress`. **Always use the configured `install_folder`.** If no initializer exists yet, check existing scripts or CI workflows for a project-specific `--install_folder` before defaulting to `e2e`.
    - `c.api_prefix` — defaults to `""`. When non-empty (for example `"/api"`), the middleware listens at `<api_prefix>/__e2e__/command`. Because the generator copies `support/on-rails.js` with hardcoded `/__e2e__/command`, verify whether `support/on-rails.js` (or an upstream proxy) adds the same prefix.
    - `c.use_middleware` — defaults to `!Rails.env.production?` since v1.21.0.
-   - `c.middleware_token` — added in v1.21.0; defaults to `ENV['CYPRESS_ON_RAILS_TOKEN']`. When set, requests must carry `X-Cypress-On-Rails-Token`. Earlier versions (`<= 1.20.1`) ignore this setting; upgrade to v1.21.0+ or use `c.before_request`.
+   - `c.middleware_token` — added in v1.21.0; defaults to `ENV['CYPRESS_ON_RAILS_TOKEN']`. When set, requests must carry `X-Cypress-On-Rails-Token`. Earlier versions (`<= 1.20.1`) ignore this setting; upgrade to v1.21.0+ before exposing the server beyond localhost (otherwise keep it local-only or disable middleware).
    - `c.use_state_reset_middleware`, `c.use_vcr_middleware`, `c.use_vcr_use_cassette_middleware`.
 3. **Runner and config files:**
    - **Playwright:** `<install_folder>/playwright.config.{js,ts,mjs,cjs}` (or a repo-root `playwright.config.*`), `<install_folder>/playwright/support/on-rails.js`, `<install_folder>/playwright/e2e/`, and `@playwright/test` in `package.json`.
@@ -244,8 +244,8 @@ for _ in $(seq 1 60); do
     cat log/e2e_server.log >&2
     exit 1
   fi
-  # Confirm our spawned server reports listening on $PORT before probing HTTP.
-  # Replace / with /up if your app's root path returns 4xx.
+  # Confirm our spawned Puma server reports listening on $PORT before probing HTTP
+  # (adapt the grep pattern if your app uses a non-Puma server; replace / with /up if root returns 4xx).
   if grep -q "Listening on .*:$PORT" log/e2e_server.log 2>/dev/null \
      && curl -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:$PORT/" > /dev/null \
      && kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -296,7 +296,8 @@ For Playwright, pass `--grep "renders a factory-seeded post"` to run a single te
 | HTTP Status | JSON Body Shape | Meaning and Fix |
 | --- | --- | --- |
 | `201` | `[result, ...]` (or `{"message":"Cannot convert to json"}` on `NoMethodError`) | Command(s) succeeded. `app()` / `cy.app()` unwraps `body[0]`. |
-| `500` | `{"message":"<error message>","class":"<RubyErrorClass>"}` | Ruby exception raised inside the command file (for example `ActiveRecord::RecordInvalid`, `NameError`, `KeyError` for an unregistered factory). Read `message`, `class`, and `log/test.log` for the backtrace. |
+| `500` | `{"message":"<error message>","class":"<RubyErrorClass>"}` | `StandardError` subclass raised inside the command file (for example `ActiveRecord::RecordInvalid`, `NameError`, `KeyError` for an unregistered factory). Read `message`, `class`, and `log/test.log` for the backtrace. |
+| `500` | Non-JSON / Rails error page | `ScriptError` subclass (`SyntaxError`, `LoadError`) escapes `rescue => e` in `middleware.rb` without returning JSON, so Playwright reports a bare HTTP 500. Run `ruby -c <file>` on the command or scenario and inspect `log/test.log` / `log/e2e_server.log`. |
 | `404` | `{"message":"could not find command file: <install_folder>/app_commands/<name>.rb"}` | Missing command file or mismatched `c.install_folder`. Verify the file exists at `<install_folder>/app_commands/<name>.rb`. |
 | `404` | Standard Rails `RoutingError` / HTML 404 | Either the middleware is not mounted (`c.use_middleware`, `ENV['CYPRESS']` gating, `c.use_vcr_middleware`, `c.use_state_reset_middleware`, or `RAILS_ENV=production`), **or** `c.api_prefix` is set in the initializer without updating `commandPath` / `/__e2e__/command` in `support/on-rails.js`. |
 | `403` | `{"message":"invalid or missing token"}` | Server expects `c.middleware_token` (`ENV['CYPRESS_ON_RAILS_TOKEN']`) in `X-Cypress-On-Rails-Token`. Export the same `CYPRESS_ON_RAILS_TOKEN` to both the Rails server and the test runner (or set it in `cypress.env.json`). |
@@ -312,7 +313,7 @@ In Playwright (v1.22.0+), `appCommands` surfaces the server error directly as:
 The middleware executes arbitrary Ruby (`app_commands/` and `eval.rb`) and can truncate the database. Follow these guardrails unconditionally:
 
 1. **Never enable middleware in production.** Keep `c.use_middleware = !Rails.env.production?` (also the Rails library default since v1.21.0), and keep `c.use_vcr_middleware` and `c.use_vcr_use_cassette_middleware` gated off in production as well (`railtie.rb` mounts VCR middleware independently of `use_middleware`). Never set any of them to `true` in production. In non-Rails Rack apps (`config.ru`), `RACK_ENV=production` is **not** checked automatically — guard both `c.use_middleware` and `use CypressOnRails::Middleware` explicitly.
-2. **Use `middleware_token` (v1.21.0+) whenever the server can be reached beyond localhost.** Upgrade to `cypress-on-rails` v1.21.0 or later before relying on token protection (earlier versions ignore `CYPRESS_ON_RAILS_TOKEN`; use `c.before_request` there). Set `c.middleware_token = ENV['CYPRESS_ON_RAILS_TOKEN']` (default) and export the same random secret to the Rails server and test runner:
+2. **Use `middleware_token` (v1.21.0+) whenever the server can be reached beyond localhost.** Upgrade to `cypress-on-rails` v1.21.0 or later before relying on token protection (earlier versions ignore `CYPRESS_ON_RAILS_TOKEN`, and `c.before_request` guards only `/__e2e__/command` — never `/__cypress__/reset_state` or VCR — so keep older versions bound to localhost only or disable the middleware). Set `c.middleware_token = ENV['CYPRESS_ON_RAILS_TOKEN']` (default) and export the same random secret to the Rails server and test runner:
    ```bash
    export CYPRESS_ON_RAILS_TOKEN=$(openssl rand -hex 16)
    ```
