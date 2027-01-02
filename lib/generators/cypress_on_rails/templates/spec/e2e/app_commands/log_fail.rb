@@ -1,10 +1,15 @@
 # This file is called when a cypress spec fails and allows for extra logging to be captured
-filename = command_options.fetch('runnable_full_title', 'no title').gsub(/[^[:print:]]/, '')
+filename = command_options.fetch('runnable_full_title', 'no title').gsub(/[^[:print:]]/, '').gsub('/', '%2F')
 
-# grab last lines until "APPCLEANED" (Make sure in clean.rb to log the text "APPCLEANED")
-system "tail -n 10000 -r log/#{Rails.env}.log | sed \"/APPCLEANED/ q\" | sed 'x;1!H;$!d;x' > 'log/#{filename}.log'"
-# Alternative command if the above does not work
-# system "tail -n 10000 log/#{Rails.env}.log | tac | sed \"/APPCLEANED/ q\" | sed 'x;1!H;$!d;x' > 'log/#{filename}.log'"
+# save the log since the last "APPCLEANED", which clean.rb logs, reading back at most 10 MB
+begin
+  log_file = "#{Rails.root}/log/#{Rails.env}.log"
+  max_bytes = 10 * 1024 * 1024
+  recent_log = File.binread(log_file, max_bytes, [File.size(log_file) - max_bytes, 0].max).to_s
+  File.binwrite("#{Rails.root}/log/#{filename}.log", recent_log[(recent_log.rindex('APPCLEANED') || 0)..])
+rescue SystemCallError => e
+  logger.warn "could not save the server log: #{e.message}"
+end
 
 # create a json debug file for server debugging
 json_result = {}
@@ -20,7 +25,6 @@ if defined?(ActiveRecord::Base)
     end
 end
 
-filename = command_options.fetch('runnable_full_title', 'no title').gsub(/[^[:print:]]/, '')
 File.open("#{Rails.root}/log/#{filename}.json", "w+") do |file|
   file << JSON.pretty_generate(json_result)
 end
