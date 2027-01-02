@@ -465,11 +465,16 @@ class CypressOnRails::Doctor
     def resolve_framework_binary(framework, pkg_dir)
       bin_name = framework.to_s
       search_dirs = node_modules_search_dirs(pkg_dir)
-      binary_path = find_local_bin(search_dirs, bin_name) || find_in_path(bin_name)
-      return nil unless binary_path
+      if (local_bin = find_local_bin(search_dirs, bin_name))
+        bin_root = File.expand_path('../..', File.dirname(local_bin))
+        version = read_installed_package_version([bin_root], FRAMEWORK_PACKAGES.fetch(framework))
+        return { name: bin_name, version: version, binary: CypressOnRails::Doctor.display_path(local_bin, @app_root) }
+      end
 
-      version = read_installed_package_version(search_dirs, FRAMEWORK_PACKAGES.fetch(framework))
-      { name: bin_name, version: version, binary: CypressOnRails::Doctor.display_path(binary_path, @app_root) }
+      path_bin = find_in_path(bin_name)
+      return nil unless path_bin
+
+      { name: bin_name, version: nil, binary: CypressOnRails::Doctor.display_path(path_bin, @app_root) }
     end
 
     def node_modules_search_dirs(pkg_dir)
@@ -531,21 +536,35 @@ class CypressOnRails::Doctor
 
     def max_threads(content)
       vars = {}
-      max_value = nil
+      observed = []
 
       logical_statements(content).each do |line|
         if (assign = line.match(/\A([a-z_][a-zA-Z0-9_]*)\s*=\s*(.+)\z/))
-          vars[assign[1]] = evaluate_int_expr(assign[2].strip, vars)
+          record_var_assignment(vars, assign[1], evaluate_int_expr(assign[2].strip, vars))
         elsif (args_str = extract_threads_args(line))
           evaluated = split_top_level_args(args_str).map { |arg| evaluate_int_expr(arg, vars) }
-          max_value = evaluated.empty? ? :indeterminate : (evaluated.last || :indeterminate)
+          observed << (evaluated.empty? ? :indeterminate : (evaluated.last || :indeterminate))
         end
       end
 
-      max_value
+      aggregate_observed_threads(observed)
     end
 
     private
+
+    def record_var_assignment(vars, name, value)
+      vars[name] = vars.key?(name) && vars[name] != value ? :indeterminate : value
+    end
+
+    def aggregate_observed_threads(observed)
+      return nil if observed.empty?
+
+      ints = observed.grep(Integer)
+      return ints.max if ints.any? { |count| count > 1 }
+      return :indeterminate if observed.include?(:indeterminate)
+
+      ints.max
+    end
 
     def logical_statements(content)
       statements = []
@@ -888,7 +907,8 @@ class CypressOnRails::Doctor
 
   def check_missing_install_files(install_path, shown, details)
     if (legacy = detect_legacy_nested_layout(install_path))
-      return legacy_nested_layout_failure(legacy, shown, details)
+      result = legacy_nested_layout_failure(legacy, shown, details)
+      return result if result
     end
 
     if !details[:e2e_helper] && File.file?(File.join(install_path, 'cypress_helper.rb'))
@@ -900,6 +920,10 @@ class CypressOnRails::Doctor
                           details: details.merge(legacy_layout: true))
     end
 
+    missing_root_files_failure(shown, details)
+  end
+
+  def missing_root_files_failure(shown, details)
     missing = []
     missing << 'e2e_helper.rb' unless details[:e2e_helper]
     missing << 'app_commands/' unless details[:app_commands]
@@ -913,6 +937,8 @@ class CypressOnRails::Doctor
   def legacy_nested_layout_failure(legacy, shown, details)
     legacy_dir = display_path(legacy[:dir])
     commands, still_missing = build_legacy_migration_steps(legacy[:items], legacy_dir, shown, details)
+    return nil if commands.empty?
+
     fix = "Follow the CHANGELOG 1.20.0 Migration Guide: run `#{commands.join(' && ')}`"
     if still_missing.any?
       fix += ", then generate missing #{still_missing.join(' and ')} with " \

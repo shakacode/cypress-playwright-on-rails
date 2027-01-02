@@ -225,6 +225,20 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor, :install_folder).message).to include('missing e2e_helper.rb and app_commands/')
     end
 
+    it 'does not emit an empty mv command when root already has e2e_helper.rb and a nested duplicate exists' do
+      FileUtils.rm_rf(File.join(tmp_root, 'e2e/app_commands'))
+      write_app_file('e2e/cypress/e2e_helper.rb', "# duplicate helper\n")
+
+      result = check_result(build_doctor, :install_folder)
+
+      aggregate_failures do
+        expect(result).to be_fail
+        expect(result.message).to include('missing app_commands/')
+        expect(result.fix).not_to include('run ``')
+        expect(result.fix).to include('cypress_on_rails:install')
+      end
+    end
+
     it 'warns when install_folder points to a framework subdir while config lives in parent' do
       FileUtils.rm_rf(File.join(tmp_root, 'e2e'))
       write_app_file('e2e/cypress.config.js', "module.exports = {}\n")
@@ -399,14 +413,18 @@ RSpec.describe CypressOnRails::Doctor do
       expect(result.message).to include('cypress 14.0.3', 'playwright 1.50.1')
     end
 
-    it 'warns without executing binaries when a PATH-only binary lacks node_modules metadata' do
-      FileUtils.rm_rf(File.join(tmp_root, 'node_modules'))
+    it 'warns without borrowing local node_modules metadata when only a PATH binary is found' do
+      FileUtils.rm_f(File.join(tmp_root, 'node_modules/.bin/cypress'))
       bin_dir = File.join(tmp_root, 'fake_bin')
       write_app_file('fake_bin/cypress', "#!/bin/sh\nsleep 60\n", executable: true)
 
       result = check_result(build_doctor(env: { 'PATH' => bin_dir }), :framework)
-      expect(result).to be_warn
-      expect(result.message).to include('installed package metadata not found')
+
+      aggregate_failures do
+        expect(result).to be_warn
+        expect(result.message).to include('version unknown', 'installed package metadata not found')
+        expect(result.message).not_to include('14.0.3')
+      end
     end
 
     it 'fails when package.json is missing, invalid, lists no framework, or binary is absent' do
@@ -444,6 +462,17 @@ RSpec.describe CypressOnRails::Doctor do
 
       write_app_file('config/puma.rb', "threads 1, ENV.fetch(\"RAILS_MAX_THREADS\")\n")
       expect(check_result(build_doctor(env: { 'RAILS_MAX_THREADS' => '5' }), :transactional_puma).message).to include('up to 5 threads')
+    end
+
+    it 'warns on conditional Puma threads where one branch configures > 1 thread' do
+      write_app_file(
+        'config/puma.rb',
+        "if ENV['RAILS_ENV'] == 'test'\n  threads 1, 5\nelse\n  threads 1, 1\nend\n"
+      )
+      result = check_result(build_doctor, :transactional_puma)
+
+      expect(result).to be_warn
+      expect(result.message).to include('up to 5 threads')
     end
 
     it 'warns as indeterminate when max threads cannot be statically resolved' do
@@ -506,17 +535,24 @@ RSpec.describe CypressOnRails::Doctor do
       expect(doctor).to have_received(:report).with(json: false)
     end
 
-    it 'rescues :environment boot errors, runs a real Doctor, emits JSON, and exits non-zero' do
+    it 'rescues :environment boot errors, routes boot stdout to stderr in JSON mode, and exits non-zero' do
       boot_err = RuntimeError.new('after_initialize failure')
       real_doctor = build_doctor(middleware_stack: [CypressOnRails::Middleware], boot_error: boot_err)
       allow(described_class).to receive(:new).with(boot_error: boot_err).and_return(real_doctor)
 
-      with_fresh_rake_app(-> { raise boot_err }) do
+      env_action = lambda do
+        $stdout.puts('boot chatter')
+        raise boot_err
+      end
+
+      with_fresh_rake_app(env_action) do
         expect do
-          expect { Rake::Task['cypress_on_rails:doctor'].invoke('json') }.to raise_error(SystemExit) do |err|
-            expect(err.status).to eq(1)
-          end
-        end.to output(a_string_including('"ok": false', 'after_initialize failure')).to_stdout
+          expect do
+            expect { Rake::Task['cypress_on_rails:doctor'].invoke('json') }.to raise_error(SystemExit) do |err|
+              expect(err.status).to eq(1)
+            end
+          end.to output(a_string_starting_with('{').and(include('"ok": false', 'after_initialize failure'))).to_stdout
+        end.to output("boot chatter\n").to_stderr
       end
     end
   end
