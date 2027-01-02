@@ -18,7 +18,10 @@ pre-push:
   parallel: true
   commands:
     rspec:
-      run: bundle exec rspec
+      run: >-
+        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR
+        -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES
+        bundle exec rspec
       fail_text: "RSpec failed. Fix failing specs before pushing."
 
     lint:
