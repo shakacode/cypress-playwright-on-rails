@@ -301,9 +301,13 @@ RSpec.describe CypressOnRails::Doctor do
   end
 
   describe 'Check 4: VCR consistency' do
-    it 'ignores generated clean.rb, playwright on-rails.js helpers, and commented VCR lines' do
-      write_app_file('e2e/playwright/support/on-rails.js', "const appVcrInsertCassette = () => '/__e2e__/vcr/insert'\n")
-      write_app_file('e2e/cypress/e2e/home.cy.js', "// cy.vcr_insert_cassette('ignored')\ncy.visit('/')\n")
+    it 'ignores generated clean.rb, direct Ruby VCR files in test/ or app_commands/, playwright on-rails.js, and comments' do
+      config.install_folder = File.join(tmp_root, 'test')
+      write_app_file('test/e2e_helper.rb', "# helper\n")
+      write_app_file('test/app_commands/vcr_custom.rb', "VCR.configure { |c| c.hook_into :webmock }\n")
+      write_app_file('test/test_helper.rb', "VCR.configure { |c| c.cassette_library_dir = 'test/vcr' }\n")
+      write_app_file('test/playwright/support/on-rails.js', "const appVcrInsertCassette = () => '/__e2e__/vcr/insert'\n")
+      write_app_file('test/cypress/e2e/home.cy.js', "// cy.vcr_insert_cassette('ignored')\ncy.visit('/')\n")
 
       result = check_result(build_doctor, :vcr)
       expect(result).to be_ok
@@ -347,14 +351,15 @@ RSpec.describe CypressOnRails::Doctor do
       expect(mismatch.message).to include('does not expose insert/eject endpoints')
     end
 
-    it 'warns instead of failing when VCR middleware is gated on ENV[CYPRESS] or Rails.env.test?' do
+    it 'warns with non-looping env commands when VCR middleware is gated on ENV[CYPRESS] or Rails.env.test?' do
       write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
       write_app_file(
         'config/initializers/cypress_on_rails.rb',
         "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = Rails.env.test? && ENV['CYPRESS'].present?\nend\n"
       )
 
-      both = check_result(build_doctor(rails_env: 'development', env: {}), :vcr)
+      in_test_missing_cypress = check_result(build_doctor(rails_env: 'test', env: {}), :vcr)
+      in_dev_with_cypress = check_result(build_doctor(rails_env: 'development', env: { 'CYPRESS' => '1' }), :vcr)
 
       write_app_file(
         'config/initializers/cypress_on_rails.rb',
@@ -363,10 +368,8 @@ RSpec.describe CypressOnRails::Doctor do
       test_only = check_result(build_doctor(rails_env: 'development', env: {}), :vcr)
 
       aggregate_failures do
-        expect(both).to be_warn
-        expect(both.message).to include('conditionally gated')
-        expect(both.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
-        expect(test_only).to be_warn
+        expect(in_test_missing_cypress.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+        expect(in_dev_with_cypress.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
         expect(test_only.fix).to include('RAILS_ENV=test bin/rails cypress_on_rails:doctor')
         expect(test_only.fix).not_to include('CYPRESS=1')
       end
@@ -608,7 +611,7 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
-    it 'passes when RAILS_MAX_THREADS=1, threads 1, 1, transactional_server disabled, or puma.rb absent' do
+    it 'passes when RAILS_MAX_THREADS=1, threads 1, 1, or transactional_server disabled' do
       write_app_file('config/puma.rb', "threads_count = ENV.fetch(\"RAILS_MAX_THREADS\", 3)\nthreads threads_count, threads_count\n")
       expect(check_result(build_doctor(env: { 'RAILS_MAX_THREADS' => '1' }), :transactional_puma)).to be_ok
 
@@ -618,10 +621,26 @@ RSpec.describe CypressOnRails::Doctor do
       config.transactional_server = false
       write_app_file('config/puma.rb', "threads 1, 5\n")
       expect(check_result(build_doctor, :transactional_puma)).to be_ok
+    end
 
-      config.transactional_server = true
+    it 'prefers config/puma/<env>.rb, avoids recommending 1 thread for isolation, and warns when threads are omitted' do
+      write_app_file('config/puma/test.rb', "threads 1, 4\n")
+      env_puma = check_result(build_doctor(rails_env: 'test'), :transactional_puma)
+      FileUtils.rm_f(File.join(tmp_root, 'config/puma/test.rb'))
+
+      write_app_file('config/puma.rb', "port 3000\n")
+      no_threads = check_result(build_doctor, :transactional_puma)
+
       FileUtils.rm_f(File.join(tmp_root, 'config/puma.rb'))
-      expect(check_result(build_doctor, :transactional_puma)).to be_ok
+      no_file = check_result(build_doctor, :transactional_puma)
+
+      aggregate_failures do
+        expect(env_puma).to be_warn
+        expect(env_puma.message).to include('config/puma/test.rb', 'up to 4 threads')
+        expect(env_puma.fix).to include('c.transactional_server = false')
+        expect(env_puma.fix).not_to include('RAILS_MAX_THREADS=1')
+        expect([no_threads, no_file]).to all(be_warn)
+      end
     end
   end
 
@@ -699,6 +718,28 @@ RSpec.describe CypressOnRails::Doctor do
         expect(parsed['checks'].size).to eq(7)
         expect(stderr).to include('RAW_FD1_BOOT_NOISE', 'LOGGER_FD1_BOOT_NOISE')
         expect(stdout).not_to include('RAW_FD1_BOOT_NOISE', 'LOGGER_FD1_BOOT_NOISE')
+      end
+    end
+
+    it 'exits 1 with valid JSON on stdout when DOCTOR_JSON=1 and initializer raises in a subprocess' do
+      write_app_file('config/initializers/cypress_on_rails.rb', "raise 'broken initializer'\n")
+      rake_path = File.expand_path('../../lib/tasks/cypress_on_rails.rake', __dir__)
+      script = <<~RUBY
+        require 'rake'
+        Rake.application = Rake::Application.new
+        Rake::Task.define_task(:environment) { STDOUT.puts('NOISE'); load File.expand_path('config/initializers/cypress_on_rails.rb') }
+        load #{rake_path.inspect}
+        Rake::Task['cypress_on_rails:doctor'].invoke
+      RUBY
+      stdout, stderr, status = Open3.capture3({ 'RAILS_ENV' => 'test', 'DOCTOR_JSON' => '1' },
+                                              RbConfig.ruby, '-I', File.expand_path('../../lib', __dir__),
+                                              '-e', script, chdir: tmp_root)
+      parsed = JSON.parse(stdout)
+      aggregate_failures do
+        expect(status.exitstatus).to eq(1)
+        expect(parsed['ok']).to be(false)
+        expect(parsed['checks'].find { |check| check['id'] == 'initializer' }['status']).to eq('fail')
+        expect(stderr).to include('NOISE')
       end
     end
   end

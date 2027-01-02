@@ -79,15 +79,16 @@ class CypressOnRails::Doctor
     rel.empty? ? '.' : rel
   end
 
-  # Scans an install folder for active VCR usage, distinguishing explicit
-  # insert/eject endpoint calls, generated example files, and generic VCR references.
+  # Scans E2E framework directories inside an install folder for active VCR usage,
+  # distinguishing explicit insert/eject endpoint calls, generated example files,
+  # and generic E2E VCR support references.
   class VcrScanner
-    SCAN_EXTENSIONS = %w[.js .jsx .ts .tsx .mjs .cjs .rb].freeze
+    SCAN_EXTENSIONS = %w[.js .jsx .ts .tsx .mjs .cjs].freeze
     SKIP_DIRS = %w[
       node_modules fixtures vcr_cassettes videos screenshots downloads
       playwright-report test-results .git vendor tmp log storage public
     ].freeze
-    E2E_SUBDIRS = %w[cypress playwright app_commands e2e].freeze
+    E2E_SUBDIRS = %w[cypress playwright e2e].freeze
 
     INSERT_EJECT_PATTERN = %r{
       \bvcr_insert_cassette\b | \bvcr_eject_cassette\b |
@@ -97,7 +98,6 @@ class CypressOnRails::Doctor
 
     GENERIC_VCR_PATTERN = %r{
       cypress-on-rails/support(?:/index)? |
-      \bVCR\.(?:insert_cassette|use_cassette|configure|turn_on!)\b |
       \bcy\.vcr\w*\b | \bapp\(\s*['"]vcr['"]
     }x
 
@@ -116,11 +116,9 @@ class CypressOnRails::Doctor
 
     private
 
-    # When install_folder is the Rails root itself (as in docs/migration/from-cypress-rails.md),
-    # scan only E2E subdirectories so app/spec/unit-test VCR usage is not misclassified.
+    # Scan only E2E framework subdirectories so unit-test helpers (e.g. test/test_helper.rb,
+    # spec/spec_helper.rb) and direct Ruby VCR helpers under app_commands/ are never misclassified.
     def scan_roots
-      return [@install_path] unless File.expand_path(@install_path) == File.expand_path(@app_root)
-
       E2E_SUBDIRS.map { |dir| File.join(@install_path, dir) }.select { |dir| Dir.exist?(dir) }
     end
 
@@ -143,7 +141,7 @@ class CypressOnRails::Doctor
       return false unless SCAN_EXTENSIONS.include?(File.extname(path).downcase)
 
       rel = CypressOnRails::Doctor.relative_subpath(path, @install_path)
-      rel != 'app_commands/clean.rb' && !%r{\Aplaywright/support/on-rails\.[jt]sx?\z}i.match?(rel)
+      !%r{\Aplaywright/support/on-rails\.[jt]sx?\z}i.match?(rel)
     end
 
     def generated_vcr_example?(path)
@@ -152,7 +150,7 @@ class CypressOnRails::Doctor
     end
 
     def classify(path, found)
-      stripped = strip_comments(File.read(path, encoding: 'UTF-8').scrub(''), File.extname(path).downcase)
+      stripped = strip_comments(File.read(path, encoding: 'UTF-8').scrub(''))
       shown = CypressOnRails::Doctor.display_path(path, @app_root)
       if INSERT_EJECT_PATTERN.match?(stripped)
         bucket = generated_vcr_example?(path) ? :example_insert_eject : :insert_eject
@@ -164,9 +162,7 @@ class CypressOnRails::Doctor
       nil
     end
 
-    def strip_comments(content, ext)
-      return content.each_line.map { |line| CypressOnRails::Doctor.strip_ruby_comment(line) }.join if ext == '.rb'
-
+    def strip_comments(content)
       content.gsub(%r{/\*.*?\*/}m, '').each_line.map { |line| line.sub(%r{(?:\A|\s)//.*$}, '') }.join
     end
   end
@@ -272,28 +268,33 @@ class CypressOnRails::Doctor
     def rerun_command(gates)
       parts = []
       parts << 'CYPRESS=1' if gates.include?(:cypress)
-      parts << 'RAILS_ENV=test' if gates.include?(:test_env)
-      "#{parts.join(' ')} bin/rails cypress_on_rails:doctor".strip
+      parts << 'RAILS_ENV=test'
+      "#{parts.join(' ')} bin/rails cypress_on_rails:doctor"
     end
 
     def matching_env_gates(option_names)
       path = File.join(@app_root, 'config', 'initializers', 'cypress_on_rails.rb')
       return [] unless File.file?(path)
 
-      cypress_unset = @env['CYPRESS'].to_s.strip.empty?
-      non_test = @rails_env != 'test'
-      return [] unless cypress_unset || non_test
+      configured = configured_env_gates(path, option_names)
+      cypress_inactive = configured.include?(:cypress) && @env['CYPRESS'].to_s.strip.empty?
+      env_inactive = configured.include?(:test_env) && @rails_env != 'test'
+      return [] unless cypress_inactive || env_inactive
 
+      configured
+    rescue SystemCallError
+      []
+    end
+
+    def configured_env_gates(path, option_names)
       gates = []
       opts = option_names.join('|')
       File.read(path, encoding: 'UTF-8').each_line do |line|
         code = CypressOnRails::Doctor.strip_ruby_comment(line)
-        gates << :cypress if cypress_unset && /\b(?:#{opts})\s*=.*ENV(?:\[|\.fetch\()\s*['"]CYPRESS['"]/.match?(code)
-        gates << :test_env if non_test && /\b(?:#{opts})\s*=.*Rails\.env\.test\?/.match?(code)
+        gates << :cypress if /\b(?:#{opts})\s*=.*ENV(?:\[|\.fetch\()\s*['"]CYPRESS['"]/.match?(code)
+        gates << :test_env if /\b(?:#{opts})\s*=.*Rails\.env\.test\?/.match?(code)
       end
       gates.uniq
-    rescue SystemCallError
-      []
     end
 
     def enabled_result(details, use_insert)
@@ -1029,7 +1030,7 @@ class CypressOnRails::Doctor
                  "Rails failed to finish booting (#{self.class.first_line(@boot_error.message)}), " \
                  'so CypressOnRails::Middleware could not be verified',
                  fix: 'Fix the boot error reported above (for example in the initializer or VCR config) ' \
-                      'and re-run `bin/rails cypress_on_rails:doctor`.',
+                      'and re-run `RAILS_ENV=test bin/rails cypress_on_rails:doctor`.',
                  details: details.merge(boot_error: @boot_error.class.name))
   end
 
@@ -1051,7 +1052,7 @@ class CypressOnRails::Doctor
   def middleware_unavailable_warning(details)
     build_result(:middleware, 'Middleware', :warn,
                  'Unable to inspect middleware stack (Rails.application.middleware is unavailable)',
-                 fix: 'Run `bin/rails cypress_on_rails:doctor` inside your Rails app to confirm ' \
+                 fix: 'Run `RAILS_ENV=test bin/rails cypress_on_rails:doctor` inside your Rails app to confirm ' \
                       'CypressOnRails::Middleware is mounted.',
                  details: details)
   end
@@ -1310,49 +1311,65 @@ class CypressOnRails::Doctor
                           'transactional_server is disabled', details: { transactional_server: false })
     end
 
-    puma_path = File.join(@app_root, 'config', 'puma.rb')
-    unless File.file?(puma_path)
-      return build_result(:transactional_puma, 'Transactional server & Puma', :ok,
-                          'transactional_server is enabled; no config/puma.rb found',
-                          details: { transactional_server: true, puma_config: nil })
+    puma_path = puma_config_path
+    unless puma_path
+      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
+                          'transactional_server is enabled and no config/puma.rb caps threads ' \
+                          '(Puma defaults to up to 5 threads on MRI)',
+                          fix: transactional_puma_fix,
+                          details: { transactional_server: true, puma_config: nil, max_threads: 'default' })
     end
 
     evaluate_puma_threads(puma_path)
   rescue SystemCallError => e
     build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                 "Could not read config/puma.rb: #{self.class.first_line(e.message)}",
-                 fix: 'Check permissions on config/puma.rb or set `c.transactional_server = false`.')
+                 "Could not read #{display_path(puma_path)}: #{self.class.first_line(e.message)}",
+                 fix: transactional_puma_fix)
+  end
+
+  def puma_config_path
+    [File.join(@app_root, 'config', 'puma', "#{@rails_env}.rb"),
+     File.join(@app_root, 'config', 'puma.rb')].find { |path| File.file?(path) }
   end
 
   def evaluate_puma_threads(puma_path)
+    shown = display_path(puma_path)
     max_threads = PumaThreadsParser.new(env: @env).max_threads(File.read(puma_path, encoding: 'UTF-8'))
-    details = { transactional_server: true, puma_config: display_path(puma_path), max_threads: max_threads }
+    details = { transactional_server: true, puma_config: shown, max_threads: max_threads }
 
     if max_threads == :indeterminate
       return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                          'transactional_server is enabled, and config/puma.rb configures a dynamic thread maximum ' \
+                          "transactional_server is enabled and #{shown} configures a dynamic thread maximum " \
                           'that could not be statically verified',
-                          fix: 'Ensure Puma runs with 1 thread (`RAILS_MAX_THREADS=1` or `threads 1, 1`) or disable ' \
-                               'with `c.transactional_server = false`.',
+                          fix: transactional_puma_fix,
                           details: details.merge(max_threads: 'indeterminate'))
     end
 
-    if max_threads && max_threads > 1
+    if max_threads.nil?
       return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                          "transactional_server is enabled while config/puma.rb configures up to #{max_threads} " \
-                          'threads (the Rails server runs in its own process, so transactional_server does not ' \
-                          'isolate server writes and concurrent threads share database state)',
-                          fix: 'Set `c.transactional_server = false` and reset state between tests, or run Puma ' \
-                               'with 1 thread (`RAILS_MAX_THREADS=1` / `threads 1, 1`).',
+                          "transactional_server is enabled and #{shown} does not set threads " \
+                          '(Puma defaults to up to 5 threads on MRI)',
+                          fix: transactional_puma_fix,
+                          details: details.merge(max_threads: 'default'))
+    end
+
+    if max_threads > 1
+      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
+                          "transactional_server is enabled while #{shown} configures up to #{max_threads} threads " \
+                          '(concurrent Puma threads share database state; transactional_server does not isolate ' \
+                          'server-process writes)',
+                          fix: transactional_puma_fix,
                           details: details)
     end
 
-    message = if max_threads
-                "transactional_server is enabled and config/puma.rb configures #{max_threads} thread"
-              else
-                'transactional_server is enabled; no threads > 1 configured in config/puma.rb'
-              end
-    build_result(:transactional_puma, 'Transactional server & Puma', :ok, message, details: details)
+    build_result(:transactional_puma, 'Transactional server & Puma', :ok,
+                 "transactional_server is enabled and #{shown} configures #{max_threads} thread",
+                 details: details)
+  end
+
+  def transactional_puma_fix
+    'Set `c.transactional_server = false` in config/initializers/cypress_on_rails.rb and reset state ' \
+      "between tests (for example `cy.app('clean')`)."
   end
 
   # --- Shared helpers ---
