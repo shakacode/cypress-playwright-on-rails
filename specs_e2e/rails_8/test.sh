@@ -26,11 +26,21 @@ cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/
 
 echo '-- cypress_on_rails:doctor'
 RAILS_MAX_THREADS=1 bundle exec ./bin/rails cypress_on_rails:doctor
-RAILS_MAX_THREADS=1 DOCTOR_JSON=1 bundle exec ./bin/rails cypress_on_rails:doctor | ruby -rjson -e '
-  report = JSON.parse($stdin.read)
-  non_ok = report.fetch("checks").reject { |check| check["status"] == "ok" }
-  abort("Expected all doctor checks to pass with ok, got: #{non_ok.inspect}") unless report["ok"] && non_ok.empty?
-'
+for mode in env flag; do
+  if [ "$mode" = "env" ]; then
+    output="$(RAILS_MAX_THREADS=1 DOCTOR_JSON=1 bundle exec ./bin/rails cypress_on_rails:doctor)"
+  else
+    output="$(RAILS_MAX_THREADS=1 bundle exec ./bin/rails cypress_on_rails:doctor -- --json)"
+  fi
+  printf '%s\n' "$output" | ruby -rjson -e '
+    report = JSON.parse($stdin.read)
+    checks = report.fetch("checks")
+    non_ok = checks.reject { |check| check["status"] == "ok" }
+    unless report["ok"] && checks.size == 7 && non_ok.empty?
+      abort("Expected 7 ok doctor checks, got #{checks.size}: #{non_ok.inspect}")
+    end
+  '
+done
 
 echo '-- transactional server smoke test (Puma with more than one thread)'
 # Boots a real server through CypressOnRails::Server with transactional_server

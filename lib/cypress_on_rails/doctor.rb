@@ -1,88 +1,56 @@
 # frozen_string_literal: true
 
+require 'io/wait'
 require 'json'
 require 'net/http'
-require 'open3'
 require 'socket'
 require 'uri'
 require 'cypress_on_rails/configuration'
 
 # Diagnoses a host Rails/Rack application's CypressOnRails setup.
-# Designed to run both inside `bin/rails cypress_on_rails:doctor` and in
-# standalone unit tests without booting Rails.
+# Runs inside `bin/rails cypress_on_rails:doctor` or standalone without Rails.
 class CypressOnRails::Doctor
   AUTO_DETECT = Object.new.freeze
-
-  ICONS = {
-    ok: '✅',
-    warn: '⚠️',
-    fail: '❌'
-  }.freeze
-
+  ICONS = { ok: '✅', warn: '⚠️', fail: '❌' }.freeze
   CONFIG_EXTENSIONS = %w[js ts mjs cjs mts cts].freeze
 
   Result = Struct.new(:id, :name, :status, :message, :fix, :details, keyword_init: true) do
-    def ok?
-      status == :ok
-    end
-
-    def warn?
-      status == :warn
-    end
-
-    def fail?
-      status == :fail
-    end
-
-    def icon
-      ICONS.fetch(status)
-    end
+    def ok? = status == :ok
+    def warn? = status == :warn
+    def fail? = status == :fail
+    def icon = ICONS.fetch(status)
 
     def to_h
-      {
-        id: id.to_s,
-        name: name,
-        status: status.to_s,
-        message: message,
-        fix: fix,
-        details: details || {}
-      }
+      { id: id.to_s, name: name, status: status.to_s, message: message, fix: fix, details: details || {} }
     end
   end
 
   def self.json_output?(argv: ARGV, env: ENV, format: nil)
-    return true if %w[json --json].include?(format.to_s.strip.downcase)
-    return true if %w[1 true yes].include?(env['DOCTOR_JSON'].to_s.strip.downcase)
-
-    Array(argv).include?('--json')
+    %w[json --json].include?(format.to_s.strip.downcase) ||
+      %w[1 true yes].include?(env['DOCTOR_JSON'].to_s.strip.downcase) ||
+      Array(argv).include?('--json')
   end
 
   def self.strip_ruby_comment(line)
     result = +''
     quote = nil
     escaped = false
-
     line.each_char do |char|
       if escaped
         result << char
         escaped = false
       elsif quote
         result << char
-        if char == '\\' && quote == '"'
-          escaped = true
-        elsif char == quote
-          quote = nil
+        if char == '\\' && quote == '"' then escaped = true
+        elsif char == quote then quote = nil
         end
       elsif char == '#'
         break
-      elsif ['"', "'"].include?(char)
-        quote = char
-        result << char
       else
+        quote = char if ['"', "'"].include?(char)
         result << char
       end
     end
-
     result
   end
 
@@ -112,7 +80,8 @@ class CypressOnRails::Doctor
     rel.empty? ? '.' : rel
   end
 
-  # Scans an install folder for active VCR usage while skipping generated boilerplate.
+  # Scans an install folder for active VCR usage, distinguishing explicit
+  # insert/eject endpoint calls from generic VCR references.
   class VcrScanner
     SCAN_EXTENSIONS = %w[.js .jsx .ts .tsx .mjs .cjs .rb].freeze
     SKIP_DIRS = %w[
@@ -120,80 +89,75 @@ class CypressOnRails::Doctor
       playwright-report test-results .git
     ].freeze
 
-    VCR_USAGE_PATTERN = %r{
-      \bvcr_insert_cassette\b |
-      \bvcr_eject_cassette\b |
-      \bappVcrInsertCassette\b |
-      \bappVcrEjectCassette\b |
-      /__e2e__/vcr/(?:insert|eject) |
-      /__cypress__/vcr/(?:insert|eject) |
-      cypress-on-rails/support(?:/index)? |
-      \bVCR\.(?:insert_cassette|use_cassette|configure|turn_on!)\b |
-      \bcy\.vcr\w*\b |
-      \bapp\(\s*['"]vcr['"]
+    INSERT_EJECT_PATTERN = %r{
+      \bvcr_insert_cassette\b | \bvcr_eject_cassette\b |
+      \bappVcrInsertCassette\b | \bappVcrEjectCassette\b |
+      /__e2e__/vcr/(?:insert|eject) | /__cypress__/vcr/(?:insert|eject) |
+      cypress-on-rails/support(?:/index)?
     }x
+
+    GENERIC_VCR_PATTERN = /
+      \bVCR\.(?:insert_cassette|use_cassette|configure|turn_on!)\b |
+      \bcy\.vcr\w*\b | \bapp\(\s*['"]vcr['"]
+    /x
 
     def initialize(install_path:, app_root:)
       @install_path = install_path
       @app_root = app_root
     end
 
-    def usage_files
-      return [] unless @install_path && Dir.exist?(@install_path)
+    def scan
+      found = { insert_eject: [], generic: [] }
+      return found unless @install_path && Dir.exist?(@install_path)
 
-      matches = []
-      scan_dir(@install_path, matches)
-      matches.sort
+      walk(@install_path, found)
+      found.transform_values(&:sort)
     end
 
     private
 
-    def scan_dir(current_dir, matches)
-      Dir.children(current_dir).sort.each do |entry|
-        full_path = File.join(current_dir, entry)
-        next if File.symlink?(full_path)
+    def walk(dir, found)
+      Dir.children(dir).sort.each do |entry|
+        full = File.join(dir, entry)
+        next if File.symlink?(full)
 
-        if File.directory?(full_path)
-          next if SKIP_DIRS.include?(entry)
-
-          scan_dir(full_path, matches)
-        elsif File.file?(full_path) && scannable_file?(full_path) && file_uses_vcr?(full_path)
-          matches << CypressOnRails::Doctor.display_path(full_path, @app_root)
+        if File.directory?(full)
+          walk(full, found) unless SKIP_DIRS.include?(entry)
+        elsif File.file?(full) && scannable?(full)
+          classify(full, found)
         end
       end
     rescue SystemCallError
       nil
     end
 
-    def scannable_file?(full_path)
-      return false unless SCAN_EXTENSIONS.include?(File.extname(full_path).downcase)
+    def scannable?(path)
+      return false unless SCAN_EXTENSIONS.include?(File.extname(path).downcase)
 
-      rel = CypressOnRails::Doctor.relative_subpath(full_path, @install_path)
-      return false if rel == 'app_commands/clean.rb'
-      return false if %r{\Aplaywright/support/on-rails\.[jt]sx?\z}i.match?(rel)
-
-      true
+      rel = CypressOnRails::Doctor.relative_subpath(path, @install_path)
+      rel != 'app_commands/clean.rb' && !%r{\Aplaywright/support/on-rails\.[jt]sx?\z}i.match?(rel)
     end
 
-    def file_uses_vcr?(path)
-      content = File.read(path, encoding: 'UTF-8').scrub('')
-      stripped = strip_comments(content, File.extname(path).downcase)
-      VCR_USAGE_PATTERN.match?(stripped)
+    def classify(path, found)
+      stripped = strip_comments(File.read(path, encoding: 'UTF-8').scrub(''), File.extname(path).downcase)
+      shown = CypressOnRails::Doctor.display_path(path, @app_root)
+      if INSERT_EJECT_PATTERN.match?(stripped)
+        found[:insert_eject] << shown
+      elsif GENERIC_VCR_PATTERN.match?(stripped)
+        found[:generic] << shown
+      end
     rescue SystemCallError
-      false
+      nil
     end
 
     def strip_comments(content, ext)
-      if ext == '.rb'
-        content.each_line.map { |line| CypressOnRails::Doctor.strip_ruby_comment(line) }.join
-      else
-        without_blocks = content.gsub(%r{/\*.*?\*/}m, '')
-        without_blocks.each_line.map { |line| line.sub(%r{(?:\A|\s)//.*$}, '') }.join
-      end
+      return content.each_line.map { |line| CypressOnRails::Doctor.strip_ruby_comment(line) }.join if ext == '.rb'
+
+      content.gsub(%r{/\*.*?\*/}m, '').each_line.map { |line| line.sub(%r{(?:\A|\s)//.*$}, '') }.join
     end
   end
 
-  # Probes bin/rails, server port availability, and running server readiness.
+  # Checks bin/rails, server port availability, and readiness on occupied ports.
   class ServerChecker
     def initialize(app_root:, configuration:, env:, probes:)
       @app_root = app_root
@@ -203,24 +167,18 @@ class CypressOnRails::Doctor
     end
 
     def call
-      bin_rails_failure = check_bin_rails
-      return bin_rails_failure if bin_rails_failure
+      bin_failure = check_bin_rails
+      return bin_failure if bin_failure
 
       host = server_host
-      raw_port, port_source = configured_server_port
-      readiness_path = server_readiness_path
-
-      return check_ephemeral_port(host, readiness_path) if raw_port.nil?
+      raw_port, source = configured_server_port
+      path = server_readiness_path
+      return check_ephemeral_port(host, path) if raw_port.nil?
 
       port = parse_port(raw_port)
-      unless port
-        return result(:fail,
-                      "Configured server port #{raw_port.inspect} (from #{port_source}) is invalid",
-                      fix: 'Set `c.server_port` or `CYPRESS_RAILS_PORT` to an integer between 1 and 65535.',
-                      details: { host: host, port: raw_port, port_source: port_source })
-      end
+      return invalid_port_result(host, raw_port, source) unless port
 
-      check_configured_port(host, port, port_source, readiness_path)
+      check_configured_port(host, port, source, path)
     end
 
     private
@@ -239,70 +197,61 @@ class CypressOnRails::Doctor
       end
       return nil if File.executable?(bin_rails)
 
-      result(:fail, 'bin/rails is not executable',
-             fix: 'Run `chmod +x bin/rails`.',
-             details: { bin_rails: shown })
+      result(:fail, 'bin/rails is not executable', fix: 'Run `chmod +x bin/rails`.', details: { bin_rails: shown })
     end
 
-    def check_ephemeral_port(host, readiness_path)
-      status, error_message = probe_port(host, 0)
-      details = { host: host, port: nil, port_source: 'auto', readiness_path: readiness_path }
+    def invalid_port_result(host, raw_port, source)
+      result(:fail, "Configured server port #{raw_port.inspect} (from #{source}) is invalid",
+             fix: 'Set `c.server_port` or `CYPRESS_RAILS_PORT` to an integer between 1 and 65535.',
+             details: { host: host, port: raw_port, port_source: source })
+    end
+
+    def check_ephemeral_port(host, path)
+      status, error = probe_port(host, 0)
+      details = { host: host, port: nil, port_source: 'auto', readiness_path: path }
       if status == :free
-        return result(:ok,
-                      'bin/rails present; port is auto-selected on boot (ephemeral port available)',
+        return result(:ok, 'bin/rails present; port is auto-selected on boot (ephemeral port available)',
                       details: details)
       end
 
-      result(:fail,
-             "bin/rails present, but unable to bind an ephemeral port on #{host} (#{error_message})",
+      result(:fail, "bin/rails present, but unable to bind an ephemeral port on #{host} (#{error})",
              fix: 'Check local network permissions or set `CYPRESS_RAILS_PORT` to a known free port.',
              details: details)
     end
 
-    def check_configured_port(host, port, port_source, readiness_path)
-      status, error_message = probe_port(host, port)
-      details = {
-        host: host,
-        port: port,
-        port_source: port_source,
-        readiness_path: readiness_path,
-        port_status: status.to_s
-      }
-
+    def check_configured_port(host, port, source, path)
+      status, error = probe_port(host, port)
+      details = { host: host, port: port, port_source: source, readiness_path: path, port_status: status.to_s }
       case status
       when :free
-        result(:ok, "bin/rails present; port #{port} on #{host} (#{port_source}) is free", details: details)
+        result(:ok, "bin/rails present; port #{port} on #{host} (#{source}) is free", details: details)
       when :in_use
-        check_running_server_readiness(host, port, readiness_path, details)
+        check_occupied_port_readiness(host, port, path, details)
       else
-        result(:fail, "Cannot bind port #{port} on #{host}: #{error_message}",
-               fix: 'Choose an unprivileged free port via `c.server_port` or `CYPRESS_RAILS_PORT`.',
-               details: details)
+        result(:fail, "Cannot bind port #{port} on #{host}: #{error}",
+               fix: 'Choose an unprivileged free port via `c.server_port` or `CYPRESS_RAILS_PORT`.', details: details)
       end
     end
 
-    def check_running_server_readiness(host, port, readiness_path, details)
-      readiness = probe_readiness(host, port, readiness_path)
+    def check_occupied_port_readiness(host, port, path, details)
+      readiness = probe_readiness(host, port, path)
       if readiness[:ok]
-        result(:ok,
-               "bin/rails present; server already running on http://#{host}:#{port} and readiness path " \
-               "#{readiness_path} responded HTTP #{readiness[:code]}",
+        result(:warn,
+               "Port #{port} on #{host} is already in use (readiness path #{path} responded HTTP #{readiness[:code]}); " \
+               'managed `cypress:run`/`playwright:run` cannot bind an occupied port',
+               fix: "Stop the process on port #{port} or set `CYPRESS_RAILS_PORT` to a free port for managed server " \
+                    'tasks (or keep as-is if using a manually started Rails server).',
                details: details.merge(readiness_code: readiness[:code]))
       else
-        result(:fail,
-               "Port #{port} on #{host} is in use, and readiness path #{readiness_path} failed (#{readiness[:error]})",
-               fix: "Free port #{port}, set `CYPRESS_RAILS_PORT` to a free port, or update " \
-                    "`c.server_readiness_path` (currently #{readiness_path.inspect}).",
+        result(:fail, "Port #{port} on #{host} is in use, and readiness path #{path} failed (#{readiness[:error]})",
+               fix: "Stop the process on port #{port}, set `CYPRESS_RAILS_PORT` to a free port, or update " \
+                    "`c.server_readiness_path` (currently #{path.inspect}).",
                details: details.merge(readiness_code: readiness[:code], readiness_error: readiness[:error]))
       end
     end
 
     def probe_port(host, port)
-      outcome = if @probes[:port_checker]
-                  @probes[:port_checker].call(host, port)
-                else
-                  default_port_status(host, port)
-                end
+      outcome = @probes[:port_checker] ? @probes[:port_checker].call(host, port) : default_port_status(host, port)
       outcome.is_a?(Array) ? outcome : [outcome, nil]
     end
 
@@ -310,22 +259,19 @@ class CypressOnRails::Doctor
       return bind_check('127.0.0.1', 0) if port.zero?
 
       begin
-        socket = Socket.tcp(host, port, connect_timeout: 0.5)
-        socket.close
+        Socket.tcp(host, port, connect_timeout: 0.5).close
         return :in_use
       rescue Errno::ECONNREFUSED
-        # Nothing listening; verify we can bind the port.
+        # Nothing listening yet; confirm the port can be bound.
       rescue SocketError, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::ETIMEDOUT => e
         return [:error, "#{e.class}: #{e.message}"]
       end
 
-      probe_host = %w[localhost 0.0.0.0 ::].include?(host) ? '127.0.0.1' : host
-      bind_check(probe_host, port)
+      bind_check(%w[localhost 0.0.0.0 ::].include?(host) ? '127.0.0.1' : host, port)
     end
 
     def bind_check(host, port)
-      server = TCPServer.new(host, port)
-      server.close
+      TCPServer.new(host, port).close
       :free
     rescue Errno::EADDRINUSE
       :in_use
@@ -333,43 +279,34 @@ class CypressOnRails::Doctor
       [:error, "#{e.class}: #{e.message}"]
     end
 
-    def probe_readiness(host, port, readiness_path)
-      return @probes[:http_checker].call(host, port, readiness_path) if @probes[:http_checker]
+    def probe_readiness(host, port, path)
+      return @probes[:http_checker].call(host, port, path) if @probes[:http_checker]
 
       timeout = server_readiness_timeout
-      uri = URI("http://#{host}:#{port}#{readiness_path}")
+      uri = URI("http://#{host}:#{port}#{path}")
       response = Net::HTTP.start(uri.host, uri.port, open_timeout: timeout, read_timeout: timeout) do |http|
         http.get(uri.request_uri)
       end
       code = response.code.to_i
-      return { ok: true, code: code } if (200..399).cover?(code)
-
-      { ok: false, code: code, error: "HTTP #{code}" }
+      (200..399).cover?(code) ? { ok: true, code: code } : { ok: false, code: code, error: "HTTP #{code}" }
     rescue StandardError => e
       { ok: false, code: nil, error: "#{e.class}: #{CypressOnRails::Doctor.first_line(e.message)}" }
     end
 
     def server_host
-      value = @configuration.server_host
-      value = @env['CYPRESS_RAILS_HOST'] if value.nil? || value.to_s.strip.empty?
-      value = 'localhost' if value.nil? || value.to_s.strip.empty?
-      value.to_s
+      present_str(@configuration.server_host) || present_str(@env['CYPRESS_RAILS_HOST']) || 'localhost'
     end
 
     def configured_server_port
-      config_port = @configuration.server_port
-      return [config_port, 'config.server_port'] unless config_port.nil? || config_port.to_s.strip.empty?
-
-      env_port = @env['CYPRESS_RAILS_PORT']
-      return [env_port, 'CYPRESS_RAILS_PORT'] unless env_port.nil? || env_port.to_s.strip.empty?
+      return [@configuration.server_port, 'config.server_port'] if present_str(@configuration.server_port)
+      return [@env['CYPRESS_RAILS_PORT'], 'CYPRESS_RAILS_PORT'] if present_str(@env['CYPRESS_RAILS_PORT'])
 
       [nil, 'auto']
     end
 
     def server_readiness_path
-      path = @configuration.server_readiness_path
-      path = @env['CYPRESS_RAILS_READINESS_PATH'] if path.nil? || path.to_s.strip.empty?
-      path = '/' if path.nil? || path.to_s.strip.empty?
+      path = present_str(@configuration.server_readiness_path) ||
+             present_str(@env['CYPRESS_RAILS_READINESS_PATH']) || '/'
       path.start_with?('/') ? path : "/#{path}"
     end
 
@@ -384,14 +321,18 @@ class CypressOnRails::Doctor
       port = value.to_i
       (1..65_535).cover?(port) ? port : nil
     end
+
+    def present_str(value)
+      str = value.to_s.strip
+      str.empty? ? nil : str
+    end
   end
 
   # Locates package.json and checks cypress/playwright binary presence and versions.
   class FrameworkChecker
-    FRAMEWORK_PACKAGES = {
-      cypress: %w[cypress],
-      playwright: %w[@playwright/test playwright]
-    }.freeze
+    FRAMEWORK_PACKAGES = { cypress: %w[cypress], playwright: %w[@playwright/test playwright] }.freeze
+    VERSION_CMD_TIMEOUT = 5
+    MAX_VERSION_OUTPUT_BYTES = 4_096
 
     def initialize(app_root:, install_path:, env:, probes:)
       @app_root = app_root
@@ -441,34 +382,24 @@ class CypressOnRails::Doctor
         return { path: pkg_path, frameworks: declared } unless declared.empty?
       rescue JSON::ParserError, SystemCallError => e
         shown = CypressOnRails::Doctor.display_path(pkg_path, @app_root)
-        return {
-          error: result(:fail,
-                        "Could not parse #{shown}: #{CypressOnRails::Doctor.first_line(e.message)}",
-                        fix: "Fix the JSON syntax error in #{shown}.",
-                        details: { package_json: shown })
-        }
+        return { error: result(:fail, "Could not parse #{shown}: #{CypressOnRails::Doctor.first_line(e.message)}",
+                               fix: "Fix the JSON syntax error in #{shown}.", details: { package_json: shown }) }
       end
 
       shown = CypressOnRails::Doctor.display_path(first_valid, @app_root)
-      {
-        error: result(:fail,
-                      "Neither cypress nor playwright is listed in #{shown}",
-                      fix: 'Install a framework: `yarn add --dev cypress` or ' \
-                           '`yarn add --dev @playwright/test playwright`.',
-                      details: { package_json: shown })
-      }
+      { error: result(:fail, "Neither cypress nor playwright is listed in #{shown}",
+                      fix: 'Install a framework: `yarn add --dev cypress` or `yarn add --dev @playwright/test playwright`.',
+                      details: { package_json: shown }) }
     end
 
     def evaluate_declared_frameworks(pkg_path, declared)
       pkg_dir = File.dirname(pkg_path)
       resolved = []
       missing = []
-
       declared.each do |framework|
         info = resolve_framework_binary(framework, pkg_dir)
         info ? resolved << info : missing << framework.to_s
       end
-
       build_framework_result(pkg_path, pkg_dir, resolved, missing)
     end
 
@@ -481,27 +412,30 @@ class CypressOnRails::Doctor
         return result(:fail,
                       "#{missing.join(' and ')} declared in #{shown_pkg}, " \
                       'but binary not found in node_modules/.bin or PATH',
-                      fix: "Run `yarn install` or `npm install` in #{shown_dir}.",
-                      details: details)
+                      fix: "Run `yarn install` or `npm install` in #{shown_dir}.", details: details)
       end
 
-      versions_text = resolved.map { |item| "#{item[:name]} #{item[:version]}" }.join(', ')
-      if missing.any?
-        return result(:warn,
-                      "Found #{versions_text}, but binary not found for #{missing.join(', ')}",
-                      fix: "Run `yarn install` or `npm install` in #{shown_dir}.",
-                      details: details)
-      end
+      versions_text = resolved.map { |item| "#{item[:name]} #{item[:version] || 'unknown'}" }.join(', ')
+      version_errors = resolved.select { |item| item[:version_error] }
+      return partial_framework_warning(versions_text, missing, version_errors, shown_dir, details) if missing.any? || version_errors.any?
 
       result(:ok, "Found #{versions_text} (from #{shown_pkg})", details: details)
+    end
+
+    def partial_framework_warning(versions_text, missing, version_errors, shown_dir, details)
+      notes = []
+      notes << "binary not found for #{missing.join(', ')}" if missing.any?
+      version_errors.each { |item| notes << "#{item[:name]} version check failed (#{item[:version_error]})" }
+      result(:warn, "Found #{versions_text}; #{notes.join('; ')}",
+             fix: "Run `yarn install` or `npm install` in #{shown_dir} and verify the binary executes cleanly.",
+             details: details)
     end
 
     def package_dependencies(data)
       return {} unless data.is_a?(Hash)
 
       %w[dependencies devDependencies optionalDependencies peerDependencies].each_with_object({}) do |section, acc|
-        section_deps = data[section]
-        acc.merge!(section_deps) if section_deps.is_a?(Hash)
+        acc.merge!(data[section]) if data[section].is_a?(Hash)
       end
     end
 
@@ -517,9 +451,12 @@ class CypressOnRails::Doctor
       binary_path = find_local_bin(search_dirs, bin_name) || find_in_path(bin_name)
       return nil unless binary_path
 
-      version = read_installed_package_version(search_dirs, FRAMEWORK_PACKAGES.fetch(framework)) ||
-                read_binary_version(binary_path)
-      { name: bin_name, version: version, binary: CypressOnRails::Doctor.display_path(binary_path, @app_root) }
+      shown_bin = CypressOnRails::Doctor.display_path(binary_path, @app_root)
+      pkg_version = read_installed_package_version(search_dirs, FRAMEWORK_PACKAGES.fetch(framework))
+      return { name: bin_name, version: pkg_version, binary: shown_bin } if pkg_version
+
+      probed = read_binary_version(binary_path)
+      { name: bin_name, version: probed[:version], binary: shown_bin, version_error: probed[:error] }.compact
     end
 
     def node_modules_search_dirs(pkg_dir)
@@ -562,15 +499,69 @@ class CypressOnRails::Doctor
     end
 
     def read_binary_version(binary_path)
-      output = if @probes[:command_runner]
-                 @probes[:command_runner].call(binary_path, '--version')
-               else
-                 stdout_and_err, status = Open3.capture2e(binary_path, '--version')
-                 status.success? ? stdout_and_err : nil
-               end
-      extract_version(output) || 'unknown'
-    rescue StandardError
-      'unknown'
+      if @probes[:command_runner]
+        output = @probes[:command_runner].call(binary_path, '--version')
+        version = extract_version(output)
+        return version ? { version: version } : { error: 'unparseable version output' }
+      end
+
+      run_bounded_version_command(binary_path)
+    rescue StandardError => e
+      { error: "#{e.class}: #{CypressOnRails::Doctor.first_line(e.message)}" }
+    end
+
+    def run_bounded_version_command(binary_path)
+      timeout = (@probes[:version_timeout] || VERSION_CMD_TIMEOUT).to_f
+      reader, writer = IO.pipe
+      pid = Process.spawn(binary_path, '--version', in: File::NULL, out: writer, err: %i[child out], pgroup: true)
+      writer.close
+      output, timed_out = read_bounded_output(reader, pid, timeout)
+      status = reap_child(pid, timed_out)
+      return { error: "timed out after #{timeout}s" } if timed_out
+      return { error: "exited with status #{status.exitstatus}" } unless status&.success?
+
+      version = extract_version(output)
+      version ? { version: version } : { error: 'unparseable version output' }
+    ensure
+      writer.close if writer && !writer.closed?
+      reader.close if reader && !reader.closed?
+    end
+
+    def read_bounded_output(reader, _pid, timeout)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      buffer = +''
+      loop do
+        remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return [buffer, true] if remaining <= 0
+        return [buffer, true] unless reader.wait_readable(remaining)
+
+        chunk = reader.read_nonblock(1024, exception: false)
+        break if chunk.nil?
+        next if chunk == :wait_readable
+
+        buffer << chunk if buffer.bytesize < MAX_VERSION_OUTPUT_BYTES
+      end
+      [buffer.byteslice(0, MAX_VERSION_OUTPUT_BYTES), false]
+    rescue IOError
+      [buffer, false]
+    end
+
+    def reap_child(pid, timed_out)
+      if timed_out
+        terminate_process_group(pid)
+        return nil
+      end
+      _, status = Process.waitpid2(pid)
+      status
+    rescue Errno::ECHILD
+      nil
+    end
+
+    def terminate_process_group(pid)
+      Process.kill('KILL', -pid)
+      Process.waitpid2(pid)
+    rescue Errno::ESRCH, Errno::ECHILD, Errno::EPERM
+      nil
     end
 
     def extract_version(output)
@@ -586,15 +577,15 @@ class CypressOnRails::Doctor
 
   # Statically parses config/puma.rb for configured maximum threads without eval.
   class PumaThreadsParser
-    THREADS_PATTERNS = [
-      /\Athreads\s*\((.+)\)\z/,
-      /\Athreads\s+(.+)\z/
-    ].freeze
-
+    THREADS_PATTERNS = [/\Athreads\s*\((.+)\)\z/, /\Athreads\s+(.+)\z/].freeze
     ENV_FALLBACK_PATTERNS = [
       /\AENV\.fetch\(\s*['"]([^'"]+)['"]\s*,\s*(.+)\)\z/,
       /\AENV\.fetch\(\s*['"]([^'"]+)['"]\s*\)\s*\{\s*(.+?)\s*\}\z/,
       /\AENV\[\s*['"]([^'"]+)['"]\s*\]\s*\|\|\s*(.+)\z/
+    ].freeze
+    ENV_ONLY_PATTERNS = [
+      /\AENV\.fetch\(\s*['"]([^'"]+)['"]\s*\)\z/,
+      /\AENV\[\s*['"]([^'"]+)['"]\s*\]\z/
     ].freeze
 
     def initialize(env:)
@@ -610,11 +601,10 @@ class CypressOnRails::Doctor
         next if line.empty?
 
         if (assign = line.match(/\A([a-z_][a-zA-Z0-9_]*)\s*=\s*(.+)\z/))
-          value = evaluate_int_expr(assign[2].strip, vars)
-          vars[assign[1]] = value if value
+          vars[assign[1]] = evaluate_int_expr(assign[2].strip, vars)
         elsif (args_str = extract_threads_args(line))
-          values = split_top_level_args(args_str).map { |arg| evaluate_int_expr(arg, vars) }.compact
-          max_value = values.last if values.any?
+          evaluated = split_top_level_args(args_str).map { |arg| evaluate_int_expr(arg, vars) }
+          max_value = evaluated.empty? ? :indeterminate : (evaluated.last || :indeterminate)
         end
       end
 
@@ -624,10 +614,7 @@ class CypressOnRails::Doctor
     private
 
     def extract_threads_args(line)
-      THREADS_PATTERNS.each do |pattern|
-        match = line.match(pattern)
-        return match[1] if match
-      end
+      THREADS_PATTERNS.each { |pattern| return Regexp.last_match(1) if line =~ pattern }
       nil
     end
 
@@ -641,19 +628,13 @@ class CypressOnRails::Doctor
         if quote
           current << char
           quote = nil if char == quote
-        elsif ['"', "'"].include?(char)
-          quote = char
-          current << char
-        elsif ['(', '{', '['].include?(char)
-          depth += 1
-          current << char
-        elsif [')', '}', ']'].include?(char)
-          depth -= 1 if depth.positive?
-          current << char
         elsif char == ',' && depth.zero?
           args << current.strip
           current = +''
         else
+          quote = char if ['"', "'"].include?(char)
+          depth += 1 if ['(', '{', '['].include?(char)
+          depth -= 1 if [')', '}', ']'].include?(char) && depth.positive?
           current << char
         end
       end
@@ -664,7 +645,6 @@ class CypressOnRails::Doctor
     def evaluate_int_expr(expr, vars)
       cleaned = expr.strip.sub(/\.to_i\z/, '').strip
       cleaned = Regexp.last_match(1).strip if cleaned =~ /\AInteger\((.+)\)\z/
-
       return Regexp.last_match(1).to_i if cleaned =~ /\A['"]?(\d+)['"]?\z/
       return vars[cleaned] if /\A[a-z_][a-zA-Z0-9_]*\z/.match?(cleaned)
 
@@ -673,23 +653,19 @@ class CypressOnRails::Doctor
 
     def evaluate_env_expr(expr, vars)
       ENV_FALLBACK_PATTERNS.each do |pattern|
-        match = expr.match(pattern)
-        return env_int_or_fallback(match[1], match[2], vars) if match
+        next unless (match = expr.match(pattern))
+
+        return env_positive_int(match[1]) || evaluate_int_expr(match[2], vars)
       end
-
-      match = expr.match(/\AENV\[\s*['"]([^'"]+)['"]\s*\]\z/)
-      env_positive_int(match[1]) if match
-    end
-
-    def env_int_or_fallback(key, fallback_expr, vars)
-      env_positive_int(key) || evaluate_int_expr(fallback_expr, vars)
+      ENV_ONLY_PATTERNS.each do |pattern|
+        return env_positive_int(Regexp.last_match(1)) if expr =~ pattern
+      end
+      nil
     end
 
     def env_positive_int(key)
       raw = @env[key]
-      return nil unless raw && /\A\d+\z/.match?(raw.to_s.strip)
-
-      raw.to_i
+      raw && /\A\d+\z/.match?(raw.to_s.strip) ? raw.to_i : nil
     end
   end
 
@@ -699,14 +675,15 @@ class CypressOnRails::Doctor
     rails_env: nil,
     middleware_stack: AUTO_DETECT,
     env: ENV,
-    probes: {}
+    **options
   )
     @env = env || {}
     @app_root = File.expand_path((app_root || default_app_root).to_s)
     @configuration = configuration
     @rails_env = (rails_env || default_rails_env).to_s
     @middleware_stack = middleware_stack.equal?(AUTO_DETECT) ? default_middleware_stack : middleware_stack
-    @probes = probes || {}
+    @probes = options[:probes] || {}
+    @boot_error = options[:boot_error]
     @results = nil
   end
 
@@ -722,28 +699,15 @@ class CypressOnRails::Doctor
     ].freeze
   end
 
-  def results
-    @results || run
-  end
-
-  def healthy?
-    results.none?(&:fail?)
-  end
-
-  def exit_code
-    healthy? ? 0 : 1
-  end
+  def results = @results || run
+  def healthy? = results.none?(&:fail?)
+  def exit_code = healthy? ? 0 : 1
 
   def to_h
     list = results
     {
       ok: list.none?(&:fail?),
-      summary: {
-        total: list.size,
-        ok: list.count(&:ok?),
-        warn: list.count(&:warn?),
-        fail: list.count(&:fail?)
-      },
+      summary: { total: list.size, ok: list.count(&:ok?), warn: list.count(&:warn?), fail: list.count(&:fail?) },
       checks: list.map(&:to_h)
     }
   end
@@ -777,8 +741,7 @@ class CypressOnRails::Doctor
     path = File.join(@app_root, 'config', 'initializers', 'cypress_on_rails.rb')
     shown = display_path(path)
     unless File.file?(path)
-      return build_result(:initializer, 'Initializer', :fail,
-                          'Missing config/initializers/cypress_on_rails.rb',
+      return build_result(:initializer, 'Initializer', :fail, 'Missing config/initializers/cypress_on_rails.rb',
                           fix: 'Run `bin/rails g cypress_on_rails:install` to create ' \
                                'config/initializers/cypress_on_rails.rb.',
                           details: { path: shown })
@@ -786,18 +749,10 @@ class CypressOnRails::Doctor
 
     content = File.read(path, encoding: 'UTF-8')
     validate_initializer_load!(path, content)
+    return initializer_error_result(@boot_error, shown) if boot_error_from_initializer?(path)
+    return unreferenced_initializer_warning(shown) unless references_cypress_on_rails?(content)
 
-    unless references_cypress_on_rails?(content)
-      return build_result(:initializer, 'Initializer', :warn,
-                          'config/initializers/cypress_on_rails.rb exists and parses, ' \
-                          'but does not reference CypressOnRails',
-                          fix: 'Add a `CypressOnRails.configure` block to config/initializers/cypress_on_rails.rb ' \
-                               'or re-run `bin/rails g cypress_on_rails:install`.',
-                          details: { path: shown })
-    end
-
-    build_result(:initializer, 'Initializer', :ok,
-                 'Found and verified config/initializers/cypress_on_rails.rb',
+    build_result(:initializer, 'Initializer', :ok, 'Found and verified config/initializers/cypress_on_rails.rb',
                  details: { path: shown })
   rescue SyntaxError, LoadError, StandardError => e
     initializer_error_result(e, shown)
@@ -818,6 +773,14 @@ class CypressOnRails::Doctor
     end
   end
 
+  def unreferenced_initializer_warning(shown)
+    build_result(:initializer, 'Initializer', :warn,
+                 'config/initializers/cypress_on_rails.rb exists and parses, but does not reference CypressOnRails',
+                 fix: 'Add a `CypressOnRails.configure` block to config/initializers/cypress_on_rails.rb ' \
+                      'or re-run `bin/rails g cypress_on_rails:install`.',
+                 details: { path: shown })
+  end
+
   def validate_initializer_load!(path, content)
     if @probes[:initializer_loader]
       @probes[:initializer_loader].call(path)
@@ -826,10 +789,15 @@ class CypressOnRails::Doctor
     end
   end
 
+  def boot_error_from_initializer?(path)
+    return false unless @boot_error
+
+    locations = Array(@boot_error.backtrace) + [@boot_error.message.to_s]
+    locations.any? { |line| line.include?(path) || line.include?('config/initializers/cypress_on_rails.rb') }
+  end
+
   def references_cypress_on_rails?(content)
-    content.each_line.any? do |line|
-      /\b(?:CypressOnRails|CypressDev|Cypress)\b/.match?(self.class.strip_ruby_comment(line))
-    end
+    content.each_line.any? { |line| /\b(?:CypressOnRails|CypressDev|Cypress)\b/.match?(self.class.strip_ruby_comment(line)) }
   end
 
   # --- Check 2: Middleware actually mounted ---
@@ -840,15 +808,24 @@ class CypressOnRails::Doctor
     mounted = middleware_mounted?(@middleware_stack, 'CypressOnRails::Middleware')
     details = { env: @rails_env, use_middleware: use_middleware, mounted: mounted }
 
+    return boot_blocked_middleware_failure(details) if @boot_error && !mounted
     return production_middleware_warning(details, mounted) if in_production && (mounted || use_middleware)
-    return middleware_stack_unavailable_warning(details) if use_middleware && @middleware_stack.nil?
+    return middleware_unavailable_warning(details) if use_middleware && @middleware_stack.nil?
     return middleware_not_mounted_failure(details) if use_middleware && !mounted
     return unexpected_mounted_warning(details) if !use_middleware && mounted
     return middleware_disabled_result(details, in_production) unless use_middleware
 
-    build_result(:middleware, 'Middleware', :ok,
-                 "CypressOnRails::Middleware is mounted (env: #{@rails_env})",
+    build_result(:middleware, 'Middleware', :ok, "CypressOnRails::Middleware is mounted (env: #{@rails_env})",
                  details: details)
+  end
+
+  def boot_blocked_middleware_failure(details)
+    build_result(:middleware, 'Middleware', :fail,
+                 "Rails failed to finish booting (#{self.class.first_line(@boot_error.message)}), " \
+                 'so CypressOnRails::Middleware could not be verified',
+                 fix: 'Fix the boot error reported above (for example in the initializer or VCR config) ' \
+                      'and re-run `bin/rails cypress_on_rails:doctor`.',
+                 details: details.merge(boot_error: @boot_error.class.name))
   end
 
   def production_middleware_warning(details, mounted)
@@ -858,8 +835,7 @@ class CypressOnRails::Doctor
               elsif @middleware_stack.nil?
                 'WARNING: use_middleware is enabled in production (middleware stack unavailable to inspect).'
               else
-                'WARNING: use_middleware is enabled in production, though CypressOnRails::Middleware ' \
-                  'is not currently mounted.'
+                'WARNING: use_middleware is enabled in production, though CypressOnRails::Middleware is not mounted.'
               end
     build_result(:middleware, 'Middleware', :warn, message,
                  fix: 'Set `c.use_middleware = !Rails.env.production?` in config/initializers/cypress_on_rails.rb ' \
@@ -867,7 +843,7 @@ class CypressOnRails::Doctor
                  details: details)
   end
 
-  def middleware_stack_unavailable_warning(details)
+  def middleware_unavailable_warning(details)
     build_result(:middleware, 'Middleware', :warn,
                  'Unable to inspect middleware stack (Rails.application.middleware is unavailable)',
                  fix: 'Run `bin/rails cypress_on_rails:doctor` inside your Rails app to confirm ' \
@@ -892,8 +868,7 @@ class CypressOnRails::Doctor
 
   def middleware_disabled_result(details, in_production)
     if in_production
-      return build_result(:middleware, 'Middleware', :ok,
-                          'CypressOnRails::Middleware is not mounted in production',
+      return build_result(:middleware, 'Middleware', :ok, 'CypressOnRails::Middleware is not mounted in production',
                           details: details)
     end
 
@@ -909,16 +884,14 @@ class CypressOnRails::Doctor
   def check_install_folder
     install_path = resolved_install_folder
     unless install_path
-      return build_result(:install_folder, 'Install folder', :fail,
-                          'install_folder is not configured',
+      return build_result(:install_folder, 'Install folder', :fail, 'install_folder is not configured',
                           fix: 'Set `c.install_folder = Rails.root.join("e2e").to_s` ' \
                                'in config/initializers/cypress_on_rails.rb.')
     end
 
     shown = display_path(install_path)
     unless Dir.exist?(install_path)
-      return build_result(:install_folder, 'Install folder', :fail,
-                          "install_folder does not exist: #{shown}",
+      return build_result(:install_folder, 'Install folder', :fail, "install_folder does not exist: #{shown}",
                           fix: 'Run `bin/rails g cypress_on_rails:install` or update `c.install_folder` ' \
                                'in config/initializers/cypress_on_rails.rb.',
                           details: { path: shown })
@@ -931,25 +904,20 @@ class CypressOnRails::Doctor
     has_helper = File.file?(File.join(install_path, 'e2e_helper.rb'))
     has_commands = Dir.exist?(File.join(install_path, 'app_commands'))
     details = { path: shown, e2e_helper: has_helper, app_commands: has_commands }
-
     return check_missing_install_files(install_path, shown, details) unless has_helper && has_commands
 
-    nested_warning = detect_nested_subdir_config_layout(install_path, shown, details)
-    return nested_warning if nested_warning
-
-    build_result(:install_folder, 'Install folder', :ok,
-                 "#{shown} contains e2e_helper.rb and app_commands/",
-                 details: details)
+    nested = detect_nested_subdir_config_layout(install_path, shown, details)
+    nested || build_result(:install_folder, 'Install folder', :ok,
+                           "#{shown} contains e2e_helper.rb and app_commands/", details: details)
   end
 
   def check_missing_install_files(install_path, shown, details)
-    legacy = detect_legacy_nested_layout(install_path)
-    if legacy
+    if (legacy = detect_legacy_nested_layout(install_path))
       legacy_dir = display_path(legacy[:dir])
       return build_result(:install_folder, 'Install folder', :fail,
                           "Pre-1.20.0 layout detected: found #{legacy[:items].join(' and ')} under #{legacy_dir} " \
                           "instead of #{shown} root",
-                          fix: "Follow the CHANGELOG 1.20.0 Migration Guide: move e2e_helper.rb and app_commands/ " \
+                          fix: 'Follow the CHANGELOG 1.20.0 Migration Guide: move e2e_helper.rb and app_commands/ ' \
                                "to #{shown}/ (`mv #{legacy_dir}/e2e_helper.rb #{legacy_dir}/app_commands #{shown}/`).",
                           details: details.merge(legacy_layout: true, legacy_dir: legacy_dir))
     end
@@ -988,8 +956,7 @@ class CypressOnRails::Doctor
   end
 
   def detect_nested_subdir_config_layout(install_path, shown, details)
-    base = File.basename(install_path)
-    return nil unless %w[cypress playwright].include?(base)
+    return nil unless %w[cypress playwright].include?(File.basename(install_path))
 
     parent_dir = File.dirname(install_path)
     return nil if framework_config_present?(install_path) || !framework_config_present?(parent_dir)
@@ -998,7 +965,7 @@ class CypressOnRails::Doctor
     build_result(:install_folder, 'Install folder', :warn,
                  "Pre-1.20.0 layout detected: install_folder points to #{shown} while framework config lives in " \
                  "#{parent_shown}",
-                 fix: "Follow the CHANGELOG 1.20.0 Migration Guide: move e2e_helper.rb and app_commands/ to " \
+                 fix: 'Follow the CHANGELOG 1.20.0 Migration Guide: move e2e_helper.rb and app_commands/ to ' \
                       "#{parent_shown}/ and point `c.install_folder` there.",
                  details: details.merge(legacy_layout: true, suggested_root: parent_shown))
   end
@@ -1014,45 +981,58 @@ class CypressOnRails::Doctor
   def check_vcr
     use_insert = truthy?(@configuration.use_vcr_middleware?)
     use_cassette = truthy?(@configuration.use_vcr_use_cassette_middleware?)
-    vcr_files = VcrScanner.new(install_path: resolved_install_folder, app_root: @app_root).usage_files
-    details = {
-      use_vcr_middleware: use_insert,
-      use_vcr_use_cassette_middleware: use_cassette,
-      usage_files: vcr_files
-    }
+    scanned = VcrScanner.new(install_path: resolved_install_folder, app_root: @app_root).scan
+    usage_files = (scanned[:insert_eject] + scanned[:generic]).uniq.sort
+    details = { use_vcr_middleware: use_insert, use_vcr_use_cassette_middleware: use_cassette,
+                usage_files: usage_files, insert_eject_files: scanned[:insert_eject] }
 
     return both_vcr_middlewares_failure(details) if use_insert && use_cassette
-    return missing_vcr_middleware_failure(details, vcr_files) if !use_insert && !use_cassette && !vcr_files.empty?
+    return insert_eject_mismatch_failure(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
+    return missing_generic_vcr_failure(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
     return enabled_vcr_result(details, use_insert) if use_insert || use_cassette
 
-    build_result(:vcr, 'VCR consistency', :ok,
-                 'No VCR usage detected; VCR middleware disabled',
-                 details: details)
+    build_result(:vcr, 'VCR consistency', :ok, 'No VCR usage detected; VCR middleware disabled', details: details)
   end
 
   def both_vcr_middlewares_failure(details)
     build_result(:vcr, 'VCR consistency', :fail,
-                 'Both use_vcr_middleware and use_vcr_use_cassette_middleware are enabled (Railtie will raise)',
+                 'Both use_vcr_middleware and use_vcr_use_cassette_middleware are enabled (Railtie raises at boot)',
                  fix: 'Enable only one in config/initializers/cypress_on_rails.rb: ' \
                       '`c.use_vcr_middleware = !Rails.env.production?` OR ' \
                       '`c.use_vcr_use_cassette_middleware = !Rails.env.production?`.',
                  details: details)
   end
 
-  def missing_vcr_middleware_failure(details, vcr_files)
-    sample = format_file_list(vcr_files)
+  def insert_eject_mismatch_failure(details, files, use_cassette)
+    sample = format_file_list(files)
+    if use_cassette
+      build_result(:vcr, 'VCR consistency', :fail,
+                   "VCR insert/eject usage found in #{sample}, but use_vcr_use_cassette_middleware does not expose " \
+                   'insert/eject endpoints',
+                   fix: 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = ' \
+                        '!Rails.env.production?` in config/initializers/cypress_on_rails.rb.',
+                   details: details)
+    else
+      build_result(:vcr, 'VCR consistency', :fail,
+                   "VCR insert/eject usage found in #{sample}, but use_vcr_middleware is not enabled",
+                   fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.',
+                   details: details)
+    end
+  end
+
+  def missing_generic_vcr_failure(details, files)
     build_result(:vcr, 'VCR consistency', :fail,
-                 "VCR usage found in #{sample}, but neither VCR middleware is enabled",
+                 "VCR usage found in #{format_file_list(files)}, but neither VCR middleware is enabled",
                  fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` (or ' \
-                      '`c.use_vcr_use_cassette_middleware = !Rails.env.production?`) to ' \
-                      'config/initializers/cypress_on_rails.rb.',
+                      '`c.use_vcr_use_cassette_middleware = !Rails.env.production?` for automatic request wrapping) ' \
+                      'to config/initializers/cypress_on_rails.rb.',
                  details: details)
   end
 
   def enabled_vcr_result(details, use_insert)
     option = use_insert ? 'use_vcr_middleware' : 'use_vcr_use_cassette_middleware'
     klass = use_insert ? 'CypressOnRails::Vcr::InsertEjectMiddleware' : 'CypressOnRails::Vcr::UseCassetteMiddleware'
-    if @middleware_stack && @rails_env != 'production' && !middleware_mounted?(@middleware_stack, klass)
+    if !@boot_error && @middleware_stack && @rails_env != 'production' && !middleware_mounted?(@middleware_stack, klass)
       return build_result(:vcr, 'VCR consistency', :warn,
                           "#{option} is enabled, but #{klass} is not mounted in Rails.application.middleware",
                           fix: 'Restart the Rails server after enabling VCR middleware in ' \
@@ -1060,31 +1040,17 @@ class CypressOnRails::Doctor
                           details: details)
     end
 
-    build_result(:vcr, 'VCR consistency', :ok,
-                 "VCR middleware configured (#{option})",
-                 details: details)
+    build_result(:vcr, 'VCR consistency', :ok, "VCR middleware configured (#{option})", details: details)
   end
 
-  # --- Check 5: Server bootability ---
+  # --- Checks 5 & 6: Server & Framework ---
 
   def check_server
-    ServerChecker.new(
-      app_root: @app_root,
-      configuration: @configuration,
-      env: @env,
-      probes: @probes
-    ).call
+    ServerChecker.new(app_root: @app_root, configuration: @configuration, env: @env, probes: @probes).call
   end
 
-  # --- Check 6: Framework presence ---
-
   def check_framework
-    FrameworkChecker.new(
-      app_root: @app_root,
-      install_path: resolved_install_folder,
-      env: @env,
-      probes: @probes
-    ).call
+    FrameworkChecker.new(app_root: @app_root, install_path: resolved_install_folder, env: @env, probes: @probes).call
   end
 
   # --- Check 7: transactional_server + threaded Puma warning ---
@@ -1092,8 +1058,7 @@ class CypressOnRails::Doctor
   def check_transactional_puma
     unless @configuration.transactional_server
       return build_result(:transactional_puma, 'Transactional server & Puma', :ok,
-                          'transactional_server is disabled',
-                          details: { transactional_server: false })
+                          'transactional_server is disabled', details: { transactional_server: false })
     end
 
     puma_path = File.join(@app_root, 'config', 'puma.rb')
@@ -1103,8 +1068,25 @@ class CypressOnRails::Doctor
                           details: { transactional_server: true, puma_config: nil })
     end
 
+    evaluate_puma_threads(puma_path)
+  rescue SystemCallError => e
+    build_result(:transactional_puma, 'Transactional server & Puma', :warn,
+                 "Could not read config/puma.rb: #{self.class.first_line(e.message)}",
+                 fix: 'Check permissions on config/puma.rb or set `c.transactional_server = false`.')
+  end
+
+  def evaluate_puma_threads(puma_path)
     max_threads = PumaThreadsParser.new(env: @env).max_threads(File.read(puma_path, encoding: 'UTF-8'))
     details = { transactional_server: true, puma_config: display_path(puma_path), max_threads: max_threads }
+
+    if max_threads == :indeterminate
+      return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
+                          'transactional_server is enabled, and config/puma.rb configures a dynamic thread maximum ' \
+                          'that could not be statically verified',
+                          fix: 'Ensure Puma runs with 1 thread (`RAILS_MAX_THREADS=1` or `threads 1, 1`) or disable ' \
+                               'with `c.transactional_server = false`.',
+                          details: details.merge(max_threads: 'indeterminate'))
+    end
 
     if max_threads && max_threads > 1
       return build_result(:transactional_puma, 'Transactional server & Puma', :warn,
@@ -1121,10 +1103,6 @@ class CypressOnRails::Doctor
                 'transactional_server is enabled; no threads > 1 configured in config/puma.rb'
               end
     build_result(:transactional_puma, 'Transactional server & Puma', :ok, message, details: details)
-  rescue SystemCallError => e
-    build_result(:transactional_puma, 'Transactional server & Puma', :warn,
-                 "Could not read config/puma.rb: #{self.class.first_line(e.message)}",
-                 fix: 'Check permissions on config/puma.rb or set `c.transactional_server = false`.')
   end
 
   # --- Shared helpers ---
@@ -1134,9 +1112,7 @@ class CypressOnRails::Doctor
   end
 
   def default_app_root
-    return Rails.root.to_s if defined?(Rails) && Rails.respond_to?(:root) && Rails.root
-
-    Dir.pwd
+    defined?(Rails) && Rails.respond_to?(:root) && Rails.root ? Rails.root.to_s : Dir.pwd
   end
 
   def default_rails_env
@@ -1166,11 +1142,9 @@ class CypressOnRails::Doctor
   end
 
   def middleware_entry_matches?(entry, target_name)
-    return true if entry.to_s == target_name
-    return true if entry.respond_to?(:klass) && entry.klass.to_s == target_name
-    return true if entry.respond_to?(:name) && entry.name.to_s == target_name
-
-    false
+    entry.to_s == target_name ||
+      (entry.respond_to?(:klass) && entry.klass.to_s == target_name) ||
+      (entry.respond_to?(:name) && entry.name.to_s == target_name)
   end
 
   def constantize_if_defined(name)
@@ -1183,22 +1157,10 @@ class CypressOnRails::Doctor
 
   def resolved_install_folder
     raw = @configuration.install_folder
-    return nil if raw.nil? || raw.to_s.strip.empty?
-
-    File.expand_path(raw.to_s, @app_root)
+    raw.nil? || raw.to_s.strip.empty? ? nil : File.expand_path(raw.to_s, @app_root)
   end
 
-  def display_path(path)
-    self.class.display_path(path, @app_root)
-  end
-
-  def format_file_list(files)
-    return files.join(', ') if files.size <= 3
-
-    "#{files.first(3).join(', ')} (+#{files.size - 3} more)"
-  end
-
-  def truthy?(value)
-    ![nil, false].include?(value)
-  end
+  def display_path(path) = self.class.display_path(path, @app_root)
+  def format_file_list(files) = files.size <= 3 ? files.join(', ') : "#{files.first(3).join(', ')} (+#{files.size - 3} more)"
+  def truthy?(value) = ![nil, false].include?(value)
 end

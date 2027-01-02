@@ -2,11 +2,18 @@
 
 namespace :cypress_on_rails do
   desc 'Diagnose CypressOnRails setup (pass DOCTOR_JSON=1 or -- --json for JSON output)'
-  task :doctor, [:format] => :environment do |_task, args|
+  task :doctor, [:format] do |_task, args|
     require 'cypress_on_rails/doctor'
 
+    boot_error = nil
+    begin
+      Rake::Task[:environment].invoke if Rake::Task.task_defined?(:environment)
+    rescue SyntaxError, LoadError, StandardError => e
+      boot_error = e
+    end
+
     json = CypressOnRails::Doctor.json_output?(argv: ARGV, env: ENV, format: args[:format])
-    doctor = CypressOnRails::Doctor.new
+    doctor = CypressOnRails::Doctor.new(boot_error: boot_error)
     doctor.run
     puts doctor.report(json: json)
 
