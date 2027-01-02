@@ -9,6 +9,10 @@ namespace :cypress_on_rails do
     boot_error = nil
     original_stdout = $stdout
     saved_stdout = nil
+    # Match CypressOnRails::Server#start_server by setting CYPRESS=1 outside production when unset.
+    target_env = [ENV.fetch('RAILS_ENV', nil), ENV.fetch('RACK_ENV', nil)].find { |value| value && !value.empty? }
+    injected_cypress = !ENV.key?('CYPRESS') && target_env != 'production'
+    ENV['CYPRESS'] = '1' if injected_cypress
     begin
       # Redirect fd 1 (and $stdout) to stderr during boot and checks in JSON mode so STDOUT/Logger output stays off stdout.
       if json
@@ -28,6 +32,7 @@ namespace :cypress_on_rails do
       doctor = CypressOnRails::Doctor.new(boot_error: boot_error)
       doctor.run
     ensure
+      ENV.delete('CYPRESS') if injected_cypress
       if saved_stdout
         $stdout.reopen(saved_stdout)
         saved_stdout.close

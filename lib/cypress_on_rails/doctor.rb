@@ -178,11 +178,10 @@ class CypressOnRails::Doctor
 
   # Evaluates VCR middleware configuration consistency against detected VCR usage.
   class VcrChecker
-    def initialize(doctor:, app_root:, configuration:, env:, **context)
+    def initialize(doctor:, app_root:, configuration:, **context)
       @doctor = doctor
       @app_root = app_root
       @configuration = configuration
-      @env = env
       @install_path = context[:install_path]
       @rails_env = context[:rails_env]
       @middleware_stack = context[:middleware_stack]
@@ -254,10 +253,7 @@ class CypressOnRails::Doctor
 
     def generated_example_warning(details, example_files, use_cassette: false)
       sample = format_files(example_files)
-      unless use_cassette
-        gates = matching_env_gates(%w[use_vcr_middleware use_vcr_use_cassette_middleware])
-        return env_gated_warning(details, sample, 'VCR middleware', gates) if gates.any?
-      end
+      return non_test_vcr_warning(details, sample) if !use_cassette && @rails_env != 'test'
 
       fix = if use_cassette
               'Remove the unused example file, or replace `c.use_vcr_use_cassette_middleware` with ' \
@@ -281,31 +277,25 @@ class CypressOnRails::Doctor
 
     def insert_eject_mismatch(details, files, use_cassette)
       sample = format_files(files)
-      replace_fix = 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = !Rails.env.production?` ' \
-                    'in config/initializers/cypress_on_rails.rb.'
       if use_cassette
         return result(:fail,
                       "VCR insert/eject usage found in #{sample}, but use_vcr_use_cassette_middleware does not " \
                       'expose insert/eject endpoints',
-                      fix: replace_fix, details: details)
+                      fix: 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = ' \
+                           '!Rails.env.production?` in config/initializers/cypress_on_rails.rb.',
+                      details: details)
       end
 
-      gates = matching_env_gates(%w[use_vcr_middleware])
-      return env_gated_warning(details, sample, 'use_vcr_middleware', gates) if gates.any?
+      return non_test_vcr_warning(details, sample) if @rails_env != 'test'
 
-      fix = if matching_env_gates(%w[use_vcr_use_cassette_middleware]).any?
-              replace_fix
-            else
-              'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.'
-            end
       result(:fail, "VCR insert/eject usage found in #{sample}, but use_vcr_middleware is not enabled",
-             fix: fix, details: details)
+             fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.',
+             details: details)
     end
 
     def missing_generic_vcr(details, files)
       sample = format_files(files)
-      gates = matching_env_gates(%w[use_vcr_middleware use_vcr_use_cassette_middleware])
-      return env_gated_warning(details, sample, 'VCR middleware', gates) if gates.any?
+      return non_test_vcr_warning(details, sample) if @rails_env != 'test'
 
       result(:warn,
              "VCR support imported in #{sample}, but neither VCR middleware is enabled",
@@ -315,44 +305,12 @@ class CypressOnRails::Doctor
              details: details)
     end
 
-    def env_gated_warning(details, sample, label, gates)
+    def non_test_vcr_warning(details, sample)
       result(:warn,
-             "VCR usage found in #{sample}; #{label} is conditionally gated in " \
-             "config/initializers/cypress_on_rails.rb and inactive in the current environment (#{@rails_env})",
-             fix: "Re-run with `#{rerun_command(gates)}` to verify the active test-server environment.",
-             details: details.merge(gated_on_env: true))
-    end
-
-    def rerun_command(gates)
-      parts = []
-      parts << 'CYPRESS=1' if gates.include?(:cypress)
-      parts << 'RAILS_ENV=test'
-      "#{parts.join(' ')} bin/rails cypress_on_rails:doctor"
-    end
-
-    def matching_env_gates(option_names)
-      path = File.join(@app_root, 'config', 'initializers', 'cypress_on_rails.rb')
-      return [] unless File.file?(path)
-
-      configured = configured_env_gates(path, option_names)
-      cypress_inactive = configured.include?(:cypress) && @env['CYPRESS'].to_s.strip.empty?
-      env_inactive = configured.include?(:test_env) && @rails_env != 'test'
-      return [] unless cypress_inactive || env_inactive
-
-      configured
-    rescue SystemCallError
-      []
-    end
-
-    def configured_env_gates(path, option_names)
-      gates = []
-      opts = option_names.join('|')
-      File.read(path, encoding: 'UTF-8').each_line do |line|
-        code = CypressOnRails::Doctor.strip_ruby_comment(line)
-        gates << :cypress if /\b(?:#{opts})\s*=.*ENV(?:\[|\.fetch\()\s*['"]CYPRESS['"]/.match?(code)
-        gates << :test_env if /\b(?:#{opts})\s*=.*Rails\.env\.test\?/.match?(code)
-      end
-      gates.uniq
+             "VCR usage found in #{sample}, but VCR middleware is disabled in #{@rails_env} " \
+             '(managed server runs with RAILS_ENV=test)',
+             fix: 'Re-run with `RAILS_ENV=test bin/rails cypress_on_rails:doctor` to verify the test environment.',
+             details: details)
     end
 
     def unmounted_middleware_warning(details, use_insert)
@@ -1162,8 +1120,7 @@ class CypressOnRails::Doctor
     build_result(:middleware, 'Middleware', :warn,
                  'use_middleware is false in test; CypressOnRails::Middleware is not mounted',
                  fix: 'Set `c.use_middleware = Rails.env.test?` (or `!Rails.env.production?`) in ' \
-                      'config/initializers/cypress_on_rails.rb, or export any env var your initializer checks (such ' \
-                      'as `CYPRESS=1`).',
+                      'config/initializers/cypress_on_rails.rb, or check any custom condition guarding it.',
                  details: details)
   end
 
@@ -1360,7 +1317,7 @@ class CypressOnRails::Doctor
 
   def check_vcr
     VcrChecker.new(
-      doctor: self, app_root: @app_root, configuration: @configuration, env: @env,
+      doctor: self, app_root: @app_root, configuration: @configuration,
       install_path: resolved_install_folder, rails_env: @rails_env,
       middleware_stack: @middleware_stack, boot_error: @boot_error
     ).call

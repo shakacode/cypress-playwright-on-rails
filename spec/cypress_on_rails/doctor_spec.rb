@@ -391,47 +391,15 @@ RSpec.describe CypressOnRails::Doctor do
       expect(mismatch.message).to include('does not expose insert/eject endpoints')
     end
 
-    it 'warns with non-looping env commands when VCR middleware is gated on ENV[CYPRESS] or Rails.env.test?' do
+    it 'warns with a RAILS_ENV=test rerun hint when VCR middleware is disabled outside test and production' do
       write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
-      write_app_file(
-        'config/initializers/cypress_on_rails.rb',
-        "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = Rails.env.test? && ENV['CYPRESS'].present?\nend\n"
-      )
-
-      in_test_missing_cypress = check_result(build_doctor(rails_env: 'test', env: {}), :vcr)
-      in_dev_with_cypress = check_result(build_doctor(rails_env: 'development', env: { 'CYPRESS' => '1' }), :vcr)
-
-      write_app_file(
-        'config/initializers/cypress_on_rails.rb',
-        "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = Rails.env.test?\nend\n"
-      )
-      test_only = check_result(build_doctor(rails_env: 'development', env: {}), :vcr)
+      dev_result = check_result(build_doctor(rails_env: 'development'), :vcr)
+      test_result = check_result(build_doctor(rails_env: 'test'), :vcr)
 
       aggregate_failures do
-        expect(in_test_missing_cypress.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
-        expect(in_dev_with_cypress.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
-        expect(test_only.fix).to include('RAILS_ENV=test bin/rails cypress_on_rails:doctor')
-        expect(test_only.fix).not_to include('CYPRESS=1')
-      end
-    end
-
-    it 'avoids dual-middleware advice when use_vcr_use_cassette_middleware is env-gated and inactive' do
-      write_app_file(
-        'config/initializers/cypress_on_rails.rb',
-        "CypressOnRails.configure do |c|\n  c.use_vcr_use_cassette_middleware = !Rails.env.production? && ENV['CYPRESS'].present?\nend\n"
-      )
-      write_app_file('e2e/cypress/e2e/rails_examples/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
-      example_res = check_result(build_doctor(rails_env: 'test', env: {}), :vcr)
-
-      write_app_file('e2e/cypress/e2e/custom_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
-      custom_res = check_result(build_doctor(rails_env: 'test', env: {}), :vcr)
-
-      aggregate_failures do
-        expect(example_res).to be_warn
-        expect(example_res.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
-        expect(example_res.fix).not_to include('use_vcr_middleware')
-        expect(custom_res).to be_fail
-        expect(custom_res.fix).to include('Replace `c.use_vcr_use_cassette_middleware`')
+        expect(dev_result).to be_warn
+        expect(dev_result.fix).to include('RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+        expect(test_result).to be_fail
       end
     end
 
@@ -844,6 +812,14 @@ RSpec.describe CypressOnRails::Doctor do
       Rake.application = original_app
     end
 
+    def with_env(overrides)
+      saved = overrides.keys.to_h { |key| [key, ENV.key?(key) ? ENV.fetch(key) : :__unset__] }
+      overrides.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+      yield
+    ensure
+      saved.each { |key, value| value == :__unset__ ? ENV.delete(key) : ENV[key] = value }
+    end
+
     it 'prints human output and succeeds when doctor is healthy' do
       doctor = instance_double(described_class, run: [], report: 'ALL OK', healthy?: true, exit_code: 0)
       allow(described_class).to receive(:new).with(boot_error: nil).and_return(doctor)
@@ -919,6 +895,49 @@ RSpec.describe CypressOnRails::Doctor do
         expect(statuses.slice('initializer', 'install_folder', 'vcr')).to eq(
           'initializer' => 'fail', 'install_folder' => 'warn', 'vcr' => 'warn'
         )
+      end
+    end
+
+    it 'sets CYPRESS=1 before :environment outside production and restores ENV afterward' do
+      observed = []
+      after_env = []
+      env_action = -> { observed << ENV.fetch('CYPRESS', nil) }
+      doctor = instance_double(described_class, run: [], report: 'OK', healthy?: true, exit_code: 0)
+      allow(described_class).to receive(:new).with(boot_error: nil).and_return(doctor)
+
+      [['test', nil], ['production', nil], %w[test 0]].each do |rails_env, cypress|
+        with_env('CYPRESS' => cypress, 'RAILS_ENV' => rails_env) do
+          with_fresh_rake_app(env_action) { expect { Rake::Task['cypress_on_rails:doctor'].invoke }.to output("OK\n").to_stdout }
+          after_env << ENV.fetch('CYPRESS', nil)
+        end
+      end
+
+      aggregate_failures do
+        expect(observed).to eq(['1', nil, '0'])
+        expect(after_env).to eq([nil, nil, '0'])
+      end
+    end
+
+    it 'catches dual ENV[CYPRESS]-gated VCR middleware conflicts during :environment boot' do
+      write_app_file('e2e/cypress/e2e/vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      rake_path = File.expand_path('../../lib/tasks/cypress_on_rails.rake', __dir__)
+      script = <<~RUBY
+        require 'rake'; require 'cypress_on_rails/configuration'
+        Rake.application = Rake::Application.new
+        Rake::Task.define_task(:environment) do
+          CypressOnRails.configure { |c| c.use_vcr_middleware = c.use_vcr_use_cassette_middleware = !ENV['CYPRESS'].to_s.empty? }
+          raise 'Configure only one VCR middleware' if CypressOnRails.configuration.use_vcr_middleware? && CypressOnRails.configuration.use_vcr_use_cassette_middleware?
+        end
+        load #{rake_path.inspect}
+        Rake::Task['cypress_on_rails:doctor'].invoke('json')
+      RUBY
+      stdout, _stderr, status = Open3.capture3({ 'RAILS_ENV' => 'test', 'CYPRESS' => nil }, RbConfig.ruby,
+                                               '-I', File.expand_path('../../lib', __dir__), '-e', script, chdir: tmp_root)
+      vcr = JSON.parse(stdout)['checks'].find { |check| check['id'] == 'vcr' }
+      aggregate_failures do
+        expect(status.exitstatus).to eq(1)
+        expect(vcr['status']).to eq('fail')
+        expect(vcr['message']).to include('Both use_vcr_middleware and use_vcr_use_cassette_middleware')
       end
     end
 

@@ -34,6 +34,25 @@ bundle exec ./bin/rails cypress_on_rails:doctor -- --json | ruby -rjson -e '
   end
 '
 
+echo '-- cypress_on_rails:doctor (ENV[CYPRESS]-gated VCR middleware)'
+cp config/initializers/cypress_on_rails.rb config/initializers/cypress_on_rails.rb.bak
+cat <<'RUBY' >> config/initializers/cypress_on_rails.rb
+CypressOnRails.configure do |c|
+  c.use_vcr_middleware = !Rails.env.production? && ENV['CYPRESS'].present?
+end
+RUBY
+vcr_status=0
+RAILS_MAX_THREADS=1 bundle exec ./bin/rails cypress_on_rails:doctor -- --json | ruby -rjson -e '
+  report = JSON.parse($stdin.read)
+  checks = report.fetch("checks")
+  non_ok = checks.reject { |check| check["status"] == "ok" }
+  unless report["ok"] && checks.size == 7 && non_ok.empty?
+    abort("Expected 7 ok checks with ENV[CYPRESS]-gated VCR middleware, got #{checks.size}: #{non_ok.inspect}")
+  end
+' || vcr_status=$?
+mv config/initializers/cypress_on_rails.rb.bak config/initializers/cypress_on_rails.rb
+[ "$vcr_status" -eq 0 ]
+
 rm -vf test/cypress/e2e/rails_examples/using_vcr.cy.js
 cp -fv e2e_specs/cypress/force_login.cy.js test/cypress/e2e/
 cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/
