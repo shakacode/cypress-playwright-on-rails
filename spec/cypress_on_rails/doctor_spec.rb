@@ -757,6 +757,26 @@ RSpec.describe CypressOnRails::Doctor do
       expect(result).to be_warn
       expect(result.details[:max_threads]).to eq(3)
     end
+
+    it 'preserves config LoadError details and passes when neither puma gem nor config/puma.rb exists' do
+      failing_config = Class.new do
+        def initialize(_user_options = {}, _default_options = {}); end
+        def load = raise(LoadError, 'cannot load such file -- prod_only_gem')
+      end
+      stub_const('Puma::Configuration', failing_config)
+      load_err = check_result(build_doctor(probes: { puma_loader: nil }), :transactional_puma)
+
+      hide_const('Puma::Configuration')
+      FileUtils.rm_f(File.join(tmp_root, 'config/puma.rb'))
+      no_puma = check_result(build_doctor(probes: { puma_loader: nil }), :transactional_puma)
+
+      aggregate_failures do
+        expect(load_err).to be_warn
+        expect(load_err.message).to include('LoadError', 'prod_only_gem')
+        expect(no_puma).to be_ok
+        expect(no_puma.message).to include('Puma is not installed')
+      end
+    end
   end
 
   describe '.json_output?' do

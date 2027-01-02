@@ -845,17 +845,24 @@ class CypressOnRails::Doctor
 
     def load_max_threads(puma_path)
       return [@probes[:puma_loader].call(puma_path, @env), nil] if @probes[:puma_loader]
+      return [nil, :puma_unavailable] unless require_puma_configuration?
 
-      require 'puma' unless defined?(Puma::Configuration)
-      require 'puma/configuration' unless defined?(Puma::Configuration)
       config = Puma::Configuration.new({ config_files: [puma_path || '-'] }, {})
       config.load
       config.clamp if config.respond_to?(:clamp)
       [config.options[:max_threads], nil]
-    rescue LoadError
-      [nil, :puma_unavailable]
-    rescue SyntaxError, StandardError => e
+    rescue LoadError, SyntaxError, StandardError => e
       [nil, "#{e.class}: #{CypressOnRails::Doctor.first_line(e.message)}"]
+    end
+
+    def require_puma_configuration?
+      return true if defined?(Puma::Configuration)
+
+      require 'puma'
+      require 'puma/configuration'
+      true
+    rescue LoadError
+      false
     end
 
     def indeterminate_warning(shown, load_error, details)
