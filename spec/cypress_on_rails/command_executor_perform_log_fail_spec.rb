@@ -41,9 +41,9 @@ RSpec.describe CypressOnRails::CommandExecutor, '.perform log_fail' do
     expect(Dir.children(log_folder)).to eq(['title.json'])
   end
 
-  it 'still saves the error when the log cannot be read' do
-    File.write("#{log_folder}/test.log", 'private', perm: 0o000)
-    run('title')
+  it 'saves the error first, so a log that cannot be read does not lose it' do
+    Dir.mkdir("#{log_folder}/test.log")
+    expect { run('title') }.to raise_error(Errno::EISDIR)
     expect(JSON.parse(File.read("#{log_folder}/title.json"))).to include('error' => 'boom')
   end
 end
