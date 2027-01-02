@@ -319,10 +319,16 @@ RSpec.describe CypressOnRails::Doctor do
       doctor = build_doctor
       result = check_result(doctor, :vcr)
 
+      config.use_vcr_use_cassette_middleware = true
+      stack = [CypressOnRails::Middleware, CypressOnRails::Vcr::UseCassetteMiddleware]
+      with_cassette = check_result(build_doctor(middleware_stack: stack), :vcr)
+
       aggregate_failures do
         expect(result).to be_warn
         expect(result.message).to include('Generated VCR example', 'using_vcr.cy.js')
         expect(doctor.exit_code).to eq(0)
+        expect(with_cassette).to be_warn
+        expect(with_cassette.fix).to include('replace `c.use_vcr_use_cassette_middleware`')
       end
     end
 
@@ -453,6 +459,18 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(doctor, :server).message).to include('Errno::EPERM')
     end
 
+    it 'falls through to bind_check and passes when Socket.tcp raises Errno::EADDRNOTAVAIL on a free port' do
+      server = TCPServer.new('127.0.0.1', 0)
+      free_port = server.addr[1]
+      server.close
+
+      config.server_port = free_port
+      allow(Socket).to receive(:tcp).and_raise(Errno::EADDRNOTAVAIL, 'Cannot assign requested address')
+      doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
+                                   middleware_stack: [CypressOnRails::Middleware], env: {})
+      expect(check_result(doctor, :server)).to be_ok
+    end
+
     it 'passes when CYPRESS_RAILS_PORT is set and free, and fails for invalid ports or bind errors' do
       expect(check_result(build_doctor(env: { 'CYPRESS_RAILS_PORT' => '5017' }), :server)).to be_ok
 
@@ -567,6 +585,27 @@ RSpec.describe CypressOnRails::Doctor do
       result = check_result(build_doctor(env: { 'PATH' => '' }), :framework)
       expect(result).to be_warn
       expect(result.message).to include('Found cypress 14.0.3', 'binary not found for playwright')
+    end
+
+    it 'warns for Yarn Plug-n-Play without node_modules and resolves hoisted parent node_modules/.bin' do
+      FileUtils.rm_rf(File.join(tmp_root, 'node_modules'))
+      write_app_file('.pnp.cjs', "module.exports = {}\n")
+      pnp_result = check_result(build_doctor(env: { 'PATH' => '' }), :framework)
+
+      nested_app = File.join(tmp_root, 'apps', 'web')
+      config.install_folder = File.join(nested_app, 'e2e')
+      write_app_file('apps/web/package.json', JSON.generate(devDependencies: { cypress: '^14.0.3' }))
+      write_app_file('node_modules/.bin/cypress', "#!/bin/sh\n", executable: true)
+      write_app_file('node_modules/cypress/package.json', JSON.generate(name: 'cypress', version: '14.0.3'))
+      hoisted = described_class.new(app_root: nested_app, configuration: config, rails_env: 'test',
+                                    middleware_stack: [CypressOnRails::Middleware], env: { 'PATH' => '' },
+                                    probes: default_probes)
+
+      aggregate_failures do
+        expect(pnp_result).to be_warn
+        expect(pnp_result.message).to include("Plug'n'Play")
+        expect(check_result(hoisted, :framework)).to be_ok
+      end
     end
   end
 

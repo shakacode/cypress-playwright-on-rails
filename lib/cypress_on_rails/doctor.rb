@@ -194,7 +194,14 @@ class CypressOnRails::Doctor
       return both_middlewares_failure(details) if use_insert && use_cassette
       return insert_eject_mismatch(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
       return missing_generic_vcr(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
-      return generated_example_warning(details, scanned[:example_insert_eject]) if scanned[:example_insert_eject].any? && !use_insert
+
+      if use_insert || use_cassette
+        unmounted = unmounted_middleware_warning(details, use_insert)
+        return unmounted if unmounted
+      end
+
+      examples = scanned[:example_insert_eject]
+      return generated_example_warning(details, examples, use_cassette: use_cassette) if examples.any? && !use_insert
       return enabled_result(details, use_insert) if use_insert || use_cassette
 
       result(:ok, 'No VCR usage detected; VCR middleware disabled', details: details)
@@ -206,13 +213,18 @@ class CypressOnRails::Doctor
       Result.new(id: :vcr, name: 'VCR consistency', status: status, message: message, fix: fix, details: details)
     end
 
-    def generated_example_warning(details, example_files)
+    def generated_example_warning(details, example_files, use_cassette: false)
+      fix = if use_cassette
+              'Remove the unused example file, or replace `c.use_vcr_use_cassette_middleware` with ' \
+                '`c.use_vcr_middleware = !Rails.env.production?` in config/initializers/cypress_on_rails.rb.'
+            else
+              'Remove the unused example file or enable `c.use_vcr_middleware = !Rails.env.production?` ' \
+                'in config/initializers/cypress_on_rails.rb.'
+            end
       result(:warn,
              "Generated VCR example #{format_files(example_files)} calls VCR commands while " \
              'use_vcr_middleware is disabled',
-             fix: 'Remove the unused example file or enable `c.use_vcr_middleware = !Rails.env.production?` ' \
-                  'in config/initializers/cypress_on_rails.rb.',
-             details: details)
+             fix: fix, details: details)
     end
 
     def both_middlewares_failure(details)
@@ -297,17 +309,21 @@ class CypressOnRails::Doctor
       gates.uniq
     end
 
-    def enabled_result(details, use_insert)
+    def unmounted_middleware_warning(details, use_insert)
       option = use_insert ? 'use_vcr_middleware' : 'use_vcr_use_cassette_middleware'
       klass = use_insert ? 'CypressOnRails::Vcr::InsertEjectMiddleware' : 'CypressOnRails::Vcr::UseCassetteMiddleware'
-      if !@boot_error && @middleware_stack && @rails_env != 'production' && !@doctor.middleware_mounted?(@middleware_stack, klass)
-        return result(:warn,
-                      "#{option} is enabled, but #{klass} is not mounted in Rails.application.middleware",
-                      fix: 'Restart the Rails server after enabling VCR middleware in ' \
-                           'config/initializers/cypress_on_rails.rb.',
-                      details: details)
-      end
+      return nil if @boot_error || !@middleware_stack || @rails_env == 'production'
+      return nil if @doctor.middleware_mounted?(@middleware_stack, klass)
 
+      result(:warn,
+             "#{option} is enabled, but #{klass} is not mounted in Rails.application.middleware",
+             fix: 'Restart the Rails server after enabling VCR middleware in ' \
+                  'config/initializers/cypress_on_rails.rb.',
+             details: details)
+    end
+
+    def enabled_result(details, use_insert)
+      option = use_insert ? 'use_vcr_middleware' : 'use_vcr_use_cassette_middleware'
       result(:ok, "VCR middleware configured (#{option})", details: details)
     end
 
@@ -461,8 +477,8 @@ class CypressOnRails::Doctor
       begin
         Socket.tcp(host, port, connect_timeout: 0.5).close
         return :in_use
-      rescue Errno::ECONNREFUSED
-        # Nothing listening yet; confirm the port can be bound.
+      rescue Errno::ECONNREFUSED, Errno::EADDRNOTAVAIL
+        # Nothing listening yet (or IPv6 loopback unavailable); confirm the port can be bound.
       rescue SystemCallError, SocketError => e
         return [:error, "#{e.class}: #{e.message}"]
       end
@@ -609,6 +625,14 @@ class CypressOnRails::Doctor
       details = { package_json: shown_pkg, frameworks: resolved, missing: missing }
 
       if resolved.empty?
+        if yarn_pnp_present?(pkg_dir)
+          return result(:warn,
+                        "#{missing.join(' and ')} declared in #{shown_pkg}; Yarn Plug'n'Play detected without " \
+                        'node_modules/.bin',
+                        fix: "Verify the binary with `yarn #{missing.first} --version` in #{shown_dir}.",
+                        details: details.merge(yarn_pnp: true))
+        end
+
         return result(:fail,
                       "#{missing.join(' and ')} declared in #{shown_pkg}, " \
                       'but binary not found in node_modules/.bin or PATH',
@@ -664,9 +688,24 @@ class CypressOnRails::Doctor
     end
 
     def node_modules_search_dirs(pkg_dir)
-      dirs = [pkg_dir]
-      dirs << @app_root if CypressOnRails::Doctor.path_within_root?(pkg_dir, @app_root) && pkg_dir != @app_root
+      dirs = []
+      [pkg_dir, @app_root].compact.uniq.each do |start|
+        current = File.expand_path(start)
+        loop do
+          dirs << current
+          parent = File.dirname(current)
+          break if parent == current
+
+          current = parent
+        end
+      end
       dirs.uniq
+    end
+
+    def yarn_pnp_present?(pkg_dir)
+      node_modules_search_dirs(pkg_dir).any? do |dir|
+        File.file?(File.join(dir, '.pnp.cjs')) || File.file?(File.join(dir, '.pnp.js'))
+      end
     end
 
     def find_local_bin(search_dirs, bin_name)
