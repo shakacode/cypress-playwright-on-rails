@@ -8,13 +8,25 @@ namespace :cypress_on_rails do
     json = CypressOnRails::Doctor.json_output?(argv: ARGV, env: ENV, format: args[:format])
     boot_error = nil
     original_stdout = $stdout
+    saved_stdout = nil
     begin
-      # Keep boot-time chatter off stdout in JSON mode so stdout stays a single JSON document.
-      $stdout = $stderr if json
+      # Redirect fd 1 (and $stdout) to stderr during boot in JSON mode so STDOUT/Logger output stays off stdout.
+      if json
+        if $stdout.respond_to?(:reopen) && $stdout.respond_to?(:fileno) && $stderr.respond_to?(:fileno)
+          saved_stdout = $stdout.dup
+          $stdout.reopen($stderr)
+        else
+          $stdout = $stderr
+        end
+      end
       Rake::Task[:environment].invoke if Rake::Task.task_defined?(:environment)
     rescue SyntaxError, LoadError, StandardError => e
       boot_error = e
     ensure
+      if saved_stdout
+        $stdout.reopen(saved_stdout)
+        saved_stdout.close
+      end
       $stdout = original_stdout
     end
 

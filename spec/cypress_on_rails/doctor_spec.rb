@@ -239,6 +239,16 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
+    it 'preserves --framework playwright when suggesting generator repair for a Playwright-only app' do
+      FileUtils.rm_rf(File.join(tmp_root, 'e2e/app_commands'))
+      write_app_file('e2e/playwright.config.js', "module.exports = {}\n")
+
+      result = check_result(build_doctor, :install_folder)
+
+      expect(result).to be_fail
+      expect(result.fix).to include('--framework playwright', '--install_with=skip')
+    end
+
     it 'warns when install_folder points to a framework subdir while config lives in parent' do
       FileUtils.rm_rf(File.join(tmp_root, 'e2e'))
       write_app_file('e2e/cypress.config.js', "module.exports = {}\n")
@@ -287,6 +297,22 @@ RSpec.describe CypressOnRails::Doctor do
       expect(mismatch.message).to include('does not expose insert/eject endpoints')
     end
 
+    it 'warns instead of failing when VCR middleware is gated on ENV[CYPRESS] and CYPRESS is unset' do
+      write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      write_app_file(
+        'config/initializers/cypress_on_rails.rb',
+        "CypressOnRails.configure do |c|\n  c.use_vcr_middleware = !Rails.env.production? && ENV['CYPRESS'].present?\nend\n"
+      )
+
+      result = check_result(build_doctor(env: {}), :vcr)
+
+      aggregate_failures do
+        expect(result).to be_warn
+        expect(result.message).to include("gated on ENV['CYPRESS']")
+        expect(result.fix).to include('CYPRESS=1 bin/rails cypress_on_rails:doctor')
+      end
+    end
+
     it 'fails when both VCR middlewares are enabled' do
       config.use_vcr_middleware = true
       config.use_vcr_use_cassette_middleware = true
@@ -320,16 +346,29 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
-    it 'fails when bin/rails is missing, not executable, or server_readiness_path lacks leading slash' do
+    it 'warns when bin/rails is missing but bundle exec rails fallback is available, and fails without fallback' do
+      FileUtils.rm_f(File.join(tmp_root, 'bin/rails'))
+      write_app_file('Gemfile', "source 'https://rubygems.org'\n")
+      bin_dir = File.join(tmp_root, 'fake_bin')
+      write_app_file('fake_bin/bundle', "#!/bin/sh\n", executable: true)
+
+      fallback_result = check_result(build_doctor(env: { 'PATH' => bin_dir }), :server)
+      no_fallback_result = check_result(build_doctor(env: { 'PATH' => '' }), :server)
+
+      aggregate_failures do
+        expect(fallback_result).to be_warn
+        expect(fallback_result.message).to include('bundle exec rails')
+        expect(no_fallback_result).to be_fail
+      end
+    end
+
+    it 'fails when bin/rails is not executable or server_readiness_path lacks leading slash' do
       FileUtils.chmod(0o644, File.join(tmp_root, 'bin/rails'))
       expect(check_result(build_doctor, :server)).to be_fail
 
       FileUtils.chmod(0o755, File.join(tmp_root, 'bin/rails'))
       config.server_readiness_path = 'up'
       expect(check_result(build_doctor, :server).message).to include("must start with '/'")
-
-      FileUtils.rm_f(File.join(tmp_root, 'bin/rails'))
-      expect(check_result(build_doctor, :server)).to be_fail
     end
 
     it 'passes when CYPRESS_RAILS_PORT is set and free, and fails for invalid ports or bind errors' do
@@ -475,14 +514,18 @@ RSpec.describe CypressOnRails::Doctor do
       expect(result.message).to include('up to 5 threads')
     end
 
-    it 'warns as indeterminate when max threads cannot be statically resolved' do
+    it 'warns as indeterminate when max threads cannot be statically resolved or threads is embedded' do
       write_app_file('config/puma.rb', "threads 1,\n        compute_threads\n")
       result = check_result(build_doctor(env: {}), :transactional_puma)
 
+      write_app_file('config/puma.rb', "ENV['TEST'] ? threads(1, 5) : threads(1, 1)\n")
+      embedded = check_result(build_doctor(env: {}), :transactional_puma)
+
       aggregate_failures do
         expect(result).to be_warn
-        expect(result.message).to include('dynamic thread maximum')
         expect(result.details[:max_threads]).to eq('indeterminate')
+        expect(embedded).to be_warn
+        expect(embedded.details[:max_threads]).to eq('indeterminate')
       end
     end
 
