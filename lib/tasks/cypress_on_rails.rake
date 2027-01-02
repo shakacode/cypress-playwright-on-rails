@@ -10,7 +10,7 @@ namespace :cypress_on_rails do
     original_stdout = $stdout
     saved_stdout = nil
     begin
-      # Redirect fd 1 (and $stdout) to stderr during boot in JSON mode so STDOUT/Logger output stays off stdout.
+      # Redirect fd 1 (and $stdout) to stderr during boot and checks in JSON mode so STDOUT/Logger output stays off stdout.
       if json
         if $stdout.respond_to?(:reopen) && $stdout.respond_to?(:fileno) && $stderr.respond_to?(:fileno)
           saved_stdout = $stdout.dup
@@ -19,9 +19,14 @@ namespace :cypress_on_rails do
           $stdout = $stderr
         end
       end
-      Rake::Task[:environment].invoke if Rake::Task.task_defined?(:environment)
-    rescue SyntaxError, LoadError, StandardError => e
-      boot_error = e
+      begin
+        Rake::Task[:environment].invoke if Rake::Task.task_defined?(:environment)
+      rescue SyntaxError, LoadError, StandardError => e
+        boot_error = e
+      end
+
+      doctor = CypressOnRails::Doctor.new(boot_error: boot_error)
+      doctor.run
     ensure
       if saved_stdout
         $stdout.reopen(saved_stdout)
@@ -30,8 +35,6 @@ namespace :cypress_on_rails do
       $stdout = original_stdout
     end
 
-    doctor = CypressOnRails::Doctor.new(boot_error: boot_error)
-    doctor.run
     puts doctor.report(json: json)
 
     # Consume --json when passed after `--` so Rake does not treat it as another task.

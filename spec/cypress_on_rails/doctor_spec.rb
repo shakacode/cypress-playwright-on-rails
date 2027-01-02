@@ -19,7 +19,8 @@ RSpec.describe CypressOnRails::Doctor do
   let(:default_probes) do
     {
       port_checker: ->(_host, _port) { :free },
-      http_checker: ->(_host, _port, _path) { { ok: true, code: 200 } }
+      http_checker: ->(_host, _port, _path) { { ok: true, code: 200 } },
+      puma_loader: ->(_path, _env) { 1 }
     }
   end
 
@@ -365,6 +366,18 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
+    it 'warns (not fails) when only cypress-on-rails/support/index is imported without VCR middleware' do
+      write_app_file('e2e/cypress/support/index.js', "import 'cypress-on-rails/support/index'\n")
+      doctor = build_doctor
+      result = check_result(doctor, :vcr)
+
+      aggregate_failures do
+        expect(result).to be_warn
+        expect(result.message).to include('VCR support imported')
+        expect(doctor.exit_code).to eq(0)
+      end
+    end
+
     it 'allows cypress-on-rails/support import with use_cassette middleware but fails if insert/eject is called' do
       write_app_file('e2e/cypress/support/index.js', "import 'cypress-on-rails/support/index'\n")
       config.use_vcr_use_cassette_middleware = true
@@ -678,75 +691,51 @@ RSpec.describe CypressOnRails::Doctor do
   end
 
   describe 'Check 7: Transactional server & Puma' do
-    it 'warns on Rails 8, Rails 6.1, single-arg ENV.fetch, and multiline threads > 1' do
-      write_app_file('config/puma.rb', "threads_count = ENV.fetch(\"RAILS_MAX_THREADS\", 3)\nthreads threads_count, threads_count\n")
-      expect(check_result(build_doctor, :transactional_puma)).to be_warn
+    it 'warns when Puma resolves more than 1 thread and prefers config/puma/<env>.rb' do
+      loaded_paths = []
+      loader = lambda do |path, _env|
+        loaded_paths << path
+        path&.end_with?('config/puma/test.rb') ? 4 : 3
+      end
 
-      write_app_file('config/puma.rb', "threads 1,\n        ENV.fetch(\"RAILS_MAX_THREADS\", 5)\n")
-      expect(check_result(build_doctor, :transactional_puma).message).to include('up to 5 threads')
-
-      write_app_file('config/puma.rb', "threads(\n  1,\n  5\n)\n")
-      expect(check_result(build_doctor, :transactional_puma).message).to include('up to 5 threads')
-
-      write_app_file('config/puma.rb', "threads 1, ENV.fetch(\"RAILS_MAX_THREADS\")\n")
-      expect(check_result(build_doctor(env: { 'RAILS_MAX_THREADS' => '5' }), :transactional_puma).message).to include('up to 5 threads')
-    end
-
-    it 'warns on conditional Puma threads where one branch configures > 1 thread' do
-      write_app_file(
-        'config/puma.rb',
-        "if ENV['RAILS_ENV'] == 'test'\n  threads 1, 5\nelse\n  threads 1, 1\nend\n"
-      )
-      result = check_result(build_doctor, :transactional_puma)
-
-      expect(result).to be_warn
-      expect(result.message).to include('up to 5 threads')
-    end
-
-    it 'warns as indeterminate when max threads cannot be statically resolved or threads is embedded' do
-      write_app_file('config/puma.rb', "threads 1,\n        compute_threads\n")
-      result = check_result(build_doctor(env: {}), :transactional_puma)
-
-      write_app_file('config/puma.rb', "threads 1, 1\nENV['TEST'] && threads(1, 5)\n")
-      embedded = check_result(build_doctor(env: {}), :transactional_puma)
+      default_result = check_result(build_doctor(probes: { puma_loader: loader }), :transactional_puma)
+      write_app_file('config/puma/test.rb', "threads 1, 4\n")
+      env_result = check_result(build_doctor(rails_env: 'test', probes: { puma_loader: loader }), :transactional_puma)
 
       aggregate_failures do
-        expect(result).to be_warn
-        expect(result.details[:max_threads]).to eq('indeterminate')
-        expect(embedded).to be_warn
-        expect(embedded.details[:max_threads]).to eq('indeterminate')
+        expect(default_result).to be_warn
+        expect(default_result.message).to include('config/puma.rb', 'up to 3 threads')
+        expect(env_result).to be_warn
+        expect(env_result.message).to include('config/puma/test.rb', 'up to 4 threads')
+        expect(env_result.fix).to include('c.transactional_server = false')
       end
     end
 
-    it 'passes when RAILS_MAX_THREADS=1, threads 1, 1, or transactional_server disabled' do
-      write_app_file('config/puma.rb', "threads_count = ENV.fetch(\"RAILS_MAX_THREADS\", 3)\nthreads threads_count, threads_count\n")
-      expect(check_result(build_doctor(env: { 'RAILS_MAX_THREADS' => '1' }), :transactional_puma)).to be_ok
-
-      write_app_file('config/puma.rb', "# threads 5, 5\nthreads 1, 1\n")
-      expect(check_result(build_doctor, :transactional_puma)).to be_ok
-
-      config.transactional_server = false
-      write_app_file('config/puma.rb', "threads 1, 5\n")
-      expect(check_result(build_doctor, :transactional_puma)).to be_ok
-    end
-
-    it 'prefers config/puma/<env>.rb, avoids recommending 1 thread for isolation, and warns when threads are omitted' do
-      write_app_file('config/puma/test.rb', "threads 1, 4\n")
-      env_puma = check_result(build_doctor(rails_env: 'test'), :transactional_puma)
-      FileUtils.rm_f(File.join(tmp_root, 'config/puma/test.rb'))
-
-      write_app_file('config/puma.rb', "port 3000\n")
-      no_threads = check_result(build_doctor, :transactional_puma)
-
+    it 'warns when Puma cannot be loaded or config raises, and when no puma.rb leaves default threads > 1' do
+      unreadable = check_result(build_doctor(probes: { puma_loader: ->(_path, _env) { raise 'bad config' } }),
+                                :transactional_puma)
+      no_gem = check_result(build_doctor(probes: { puma_loader: nil }), :transactional_puma)
       FileUtils.rm_f(File.join(tmp_root, 'config/puma.rb'))
-      no_file = check_result(build_doctor, :transactional_puma)
+      no_file = check_result(build_doctor(probes: { puma_loader: ->(_path, _env) { 5 } }), :transactional_puma)
 
       aggregate_failures do
-        expect(env_puma).to be_warn
-        expect(env_puma.message).to include('config/puma/test.rb', 'up to 4 threads')
-        expect(env_puma.fix).to include('c.transactional_server = false')
-        expect(env_puma.fix).not_to include('RAILS_MAX_THREADS=1')
-        expect([no_threads, no_file]).to all(be_warn)
+        expect([unreadable, no_gem]).to all(be_warn)
+        expect(unreadable.details[:max_threads]).to eq('indeterminate')
+        expect(no_file).to be_warn
+        expect(no_file.message).to include('Puma defaults', 'up to 5 threads')
+      end
+    end
+
+    it 'passes when transactional_server is disabled or Puma resolves 1 thread, noting server-write behavior' do
+      one_thread = check_result(build_doctor(probes: { puma_loader: ->(_path, _env) { 1 } }), :transactional_puma)
+
+      config.transactional_server = false
+      disabled = check_result(build_doctor(probes: { puma_loader: ->(_path, _env) { 5 } }), :transactional_puma)
+
+      aggregate_failures do
+        expect(one_thread).to be_ok
+        expect(one_thread.message).to include('does not roll back server-process writes')
+        expect(disabled).to be_ok
       end
     end
   end

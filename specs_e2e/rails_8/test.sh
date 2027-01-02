@@ -20,6 +20,18 @@ bundle exec ./bin/rails db:create db:migrate
 
 echo '-- cypress install'
 bundle exec ./bin/rails g cypress_on_rails:install --install_folder=test --framework cypress --install_with=npm --force
+
+echo '-- cypress_on_rails:doctor (fresh default install)'
+bundle exec ./bin/rails cypress_on_rails:doctor -- --json | ruby -rjson -e '
+  report = JSON.parse($stdin.read)
+  statuses = report.fetch("checks").to_h { |check| [check["id"], check["status"]] }
+  other_statuses = statuses.reject { |id, _| %w[vcr transactional_puma].include?(id) }.values
+  unless report["ok"] && statuses["vcr"] == "warn" && statuses["transactional_puma"] == "warn" &&
+         other_statuses.size == 5 && other_statuses.all?("ok")
+    abort("Expected fresh-install warnings for vcr and transactional_puma with exit 0, got: #{statuses.inspect}")
+  end
+'
+
 rm -vf test/cypress/e2e/rails_examples/using_vcr.cy.js
 cp -fv e2e_specs/cypress/force_login.cy.js test/cypress/e2e/
 cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/

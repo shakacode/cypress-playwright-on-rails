@@ -278,11 +278,11 @@ class CypressOnRails::Doctor
       gates = matching_env_gates(%w[use_vcr_middleware use_vcr_use_cassette_middleware])
       return env_gated_warning(details, sample, 'VCR middleware', gates) if gates.any?
 
-      result(:fail,
-             "VCR usage found in #{sample}, but neither VCR middleware is enabled",
+      result(:warn,
+             "VCR support imported in #{sample}, but neither VCR middleware is enabled",
              fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` (or ' \
-                  '`c.use_vcr_use_cassette_middleware = !Rails.env.production?` for automatic request wrapping) ' \
-                  'to config/initializers/cypress_on_rails.rb.',
+                  '`c.use_vcr_use_cassette_middleware = !Rails.env.production?`) to ' \
+                  'config/initializers/cypress_on_rails.rb, or remove the unused import.',
              details: details)
     end
 
@@ -795,183 +795,35 @@ class CypressOnRails::Doctor
     end
   end
 
-  # Statically parses config/puma.rb (including multiline calls) for configured max threads.
-  class PumaThreadsParser
-    THREADS_PATTERNS = [/\Athreads\s*\((.+)\)\z/, /\Athreads\s+(.+)\z/].freeze
-    ENV_FALLBACK_PATTERNS = [
-      /\AENV\.fetch\(\s*['"]([^'"]+)['"]\s*,\s*(.+)\)\z/,
-      /\AENV\.fetch\(\s*['"]([^'"]+)['"]\s*\)\s*\{\s*(.+?)\s*\}\z/,
-      /\AENV\[\s*['"]([^'"]+)['"]\s*\]\s*\|\|\s*(.+)\z/
-    ].freeze
-    ENV_ONLY_PATTERNS = [
-      /\AENV\.fetch\(\s*['"]([^'"]+)['"]\s*\)\z/,
-      /\AENV\[\s*['"]([^'"]+)['"]\s*\]\z/
-    ].freeze
-
-    def initialize(env:)
-      @env = env
-    end
-
-    def max_threads(content)
-      vars = {}
-      observed = []
-
-      logical_statements(content).each do |line|
-        if (assign = line.match(/\A([a-z_][a-zA-Z0-9_]*)\s*=\s*(.+)\z/))
-          record_var_assignment(vars, assign[1], evaluate_int_expr(assign[2].strip, vars))
-        elsif (args_str = extract_threads_args(line))
-          evaluated = split_top_level_args(args_str).map { |arg| evaluate_int_expr(arg, vars) }
-          observed << (evaluated.empty? ? :indeterminate : (evaluated.last || :indeterminate))
-        elsif /\bthreads\b/.match?(line)
-          observed << :indeterminate
-        end
-      end
-
-      aggregate_observed_threads(observed)
-    end
-
-    private
-
-    def record_var_assignment(vars, name, value)
-      vars[name] = vars.key?(name) && vars[name] != value ? :indeterminate : value
-    end
-
-    def aggregate_observed_threads(observed)
-      return nil if observed.empty?
-
-      ints = observed.grep(Integer)
-      return ints.max if ints.any? { |count| count > 1 }
-      return :indeterminate if observed.include?(:indeterminate)
-
-      ints.max
-    end
-
-    def logical_statements(content)
-      statements = []
-      buffer = +''
-      depth = 0
-
-      content.each_line do |raw_line|
-        line = CypressOnRails::Doctor.strip_ruby_comment(raw_line).strip
-        next if line.empty?
-
-        continued_backslash = line.end_with?('\\')
-        piece = continued_backslash ? line.chomp('\\').rstrip : line
-        buffer << ' ' unless buffer.empty?
-        buffer << piece
-        depth = update_bracket_depth(piece, depth)
-
-        next if depth.positive? || continued_backslash || piece.end_with?(',')
-
-        statements << buffer
-        buffer = +''
-      end
-
-      statements << buffer unless buffer.empty?
-      statements
-    end
-
-    def update_bracket_depth(text, depth)
-      quote = nil
-      text.each_char do |char|
-        if quote
-          quote = nil if char == quote
-        elsif ['"', "'"].include?(char)
-          quote = char
-        elsif ['(', '{', '['].include?(char)
-          depth += 1
-        elsif [')', '}', ']'].include?(char) && depth.positive?
-          depth -= 1
-        end
-      end
-      depth
-    end
-
-    def extract_threads_args(line)
-      THREADS_PATTERNS.each { |pattern| return Regexp.last_match(1) if line =~ pattern }
-      nil
-    end
-
-    def split_top_level_args(str)
-      args = []
-      current = +''
-      depth = 0
-      quote = nil
-
-      str.each_char do |char|
-        if quote
-          current << char
-          quote = nil if char == quote
-        elsif char == ',' && depth.zero?
-          args << current.strip
-          current = +''
-        else
-          quote = char if ['"', "'"].include?(char)
-          depth += 1 if ['(', '{', '['].include?(char)
-          depth -= 1 if [')', '}', ']'].include?(char) && depth.positive?
-          current << char
-        end
-      end
-      args << current.strip unless current.strip.empty?
-      args
-    end
-
-    def evaluate_int_expr(expr, vars)
-      cleaned = expr.strip.sub(/\.to_i\z/, '').strip
-      cleaned = Regexp.last_match(1).strip if cleaned =~ /\AInteger\((.+)\)\z/
-      return Regexp.last_match(1).to_i if cleaned =~ /\A['"]?(\d+)['"]?\z/
-      return vars[cleaned] if /\A[a-z_][a-zA-Z0-9_]*\z/.match?(cleaned)
-
-      evaluate_env_expr(cleaned, vars)
-    end
-
-    def evaluate_env_expr(expr, vars)
-      ENV_FALLBACK_PATTERNS.each do |pattern|
-        next unless (match = expr.match(pattern))
-
-        return env_positive_int(match[1]) || evaluate_int_expr(match[2], vars)
-      end
-      ENV_ONLY_PATTERNS.each do |pattern|
-        return env_positive_int(Regexp.last_match(1)) if expr =~ pattern
-      end
-      nil
-    end
-
-    def env_positive_int(key)
-      raw = @env[key]
-      raw && /\A\d+\z/.match?(raw.to_s.strip) ? raw.to_i : nil
-    end
-  end
-
-  # Evaluates transactional_server compatibility with configured Puma thread counts.
+  # Evaluates transactional_server compatibility with Puma's resolved thread limit.
   class PumaChecker
     FIX = 'Set `c.transactional_server = false` in config/initializers/cypress_on_rails.rb and reset state ' \
           "between tests (for example `cy.app('clean')`)."
 
-    def initialize(app_root:, configuration:, rails_env:, env:)
+    def initialize(app_root:, configuration:, rails_env:, env:, probes: {})
       @app_root = app_root
       @configuration = configuration
       @rails_env = rails_env
       @env = env
+      @probes = probes
     end
 
     def call
       return result(:ok, 'transactional_server is disabled', details: { transactional_server: false }) unless @configuration.transactional_server
 
       puma_path = puma_config_path
-      unless puma_path
-        return result(:warn,
-                      'transactional_server is enabled and no config/puma.rb caps threads ' \
-                      '(Puma defaults to up to 5 threads on MRI)',
-                      fix: FIX, details: { transactional_server: true, puma_config: nil, max_threads: 'default' })
-      end
+      shown = puma_path ? CypressOnRails::Doctor.display_path(puma_path, @app_root) : nil
+      max_threads, load_error = load_max_threads(puma_path)
+      details = { transactional_server: true, puma_config: shown, max_threads: max_threads }
 
-      evaluate_puma_threads(puma_path)
-    rescue SystemCallError => e
-      result(:warn,
-             "Could not read #{CypressOnRails::Doctor.display_path(puma_path, @app_root)}: " \
-             "#{CypressOnRails::Doctor.first_line(e.message)}",
-             fix: FIX)
+      return indeterminate_warning(shown, load_error, details) if load_error || !max_threads.is_a?(Numeric)
+      return threaded_warning(shown, max_threads, details) if max_threads > 1
+
+      source_label = shown || 'Puma defaults'
+      result(:ok,
+             "transactional_server is enabled and #{source_label} configures #{max_threads} thread " \
+             '(note: transactional_server does not roll back server-process writes; reset state between tests)',
+             details: details)
     end
 
     private
@@ -986,34 +838,37 @@ class CypressOnRails::Doctor
        File.join(@app_root, 'config', 'puma.rb')].find { |path| File.file?(path) }
     end
 
-    def evaluate_puma_threads(puma_path)
-      shown = CypressOnRails::Doctor.display_path(puma_path, @app_root)
-      max_threads = PumaThreadsParser.new(env: @env).max_threads(File.read(puma_path, encoding: 'UTF-8'))
-      details = { transactional_server: true, puma_config: shown, max_threads: max_threads }
+    def load_max_threads(puma_path)
+      return [@probes[:puma_loader].call(puma_path, @env), nil] if @probes[:puma_loader]
 
-      if max_threads == :indeterminate
-        return result(:warn,
-                      "transactional_server is enabled and #{shown} configures a dynamic thread maximum " \
-                      'that could not be statically verified',
-                      fix: FIX, details: details.merge(max_threads: 'indeterminate'))
-      end
+      require 'puma'
+      require 'puma/configuration'
+      env_hash = @env.to_h.merge('RAILS_ENV' => @rails_env)
+      config = Puma::Configuration.new({ config_files: [puma_path || '-'] }, {}, env_hash)
+      config.load
+      config.clamp if config.respond_to?(:clamp)
+      [config.options[:max_threads], nil]
+    rescue LoadError => e
+      [nil, "puma gem unavailable (#{CypressOnRails::Doctor.first_line(e.message)})"]
+    rescue SyntaxError, StandardError => e
+      [nil, "#{e.class}: #{CypressOnRails::Doctor.first_line(e.message)}"]
+    end
 
-      if max_threads.nil?
-        return result(:warn,
-                      "transactional_server is enabled and #{shown} does not set threads " \
-                      '(Puma defaults to up to 5 threads on MRI)',
-                      fix: FIX, details: details.merge(max_threads: 'default'))
-      end
+    def indeterminate_warning(shown, load_error, details)
+      source_label = shown || 'Puma configuration'
+      reason = load_error ? " (#{load_error})" : ''
+      result(:warn,
+             "transactional_server is enabled and #{source_label} could not be resolved through Puma#{reason}",
+             fix: FIX, details: details.merge(max_threads: 'indeterminate'))
+    end
 
-      if max_threads > 1
-        return result(:warn,
-                      "transactional_server is enabled while #{shown} configures up to #{max_threads} threads " \
-                      '(concurrent Puma threads share database state; transactional_server does not isolate ' \
-                      'server-process writes)',
-                      fix: FIX, details: details)
-      end
-
-      result(:ok, "transactional_server is enabled and #{shown} configures #{max_threads} thread", details: details)
+    def threaded_warning(shown, max_threads, details)
+      source_label = shown || 'Puma defaults (no config/puma.rb)'
+      result(:warn,
+             "transactional_server is enabled while #{source_label} configures up to #{max_threads} threads " \
+             '(concurrent Puma threads share database state; transactional_server does not isolate ' \
+             'server-process writes)',
+             fix: FIX, details: details)
     end
   end
 
@@ -1488,7 +1343,8 @@ class CypressOnRails::Doctor
   def check_transactional_puma
     return boot_blocked_warning(:transactional_puma, 'Transactional server & Puma') if @boot_error
 
-    PumaChecker.new(app_root: @app_root, configuration: @configuration, rails_env: @rails_env, env: @env).call
+    PumaChecker.new(app_root: @app_root, configuration: @configuration, rails_env: @rails_env, env: @env,
+                    probes: @probes).call
   end
 
   # --- Shared helpers ---
