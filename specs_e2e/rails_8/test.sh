@@ -24,11 +24,13 @@ bundle exec ./bin/rails g cypress_on_rails:install --install_folder=test --frame
 echo '-- cypress_on_rails:doctor (fresh default install)'
 bundle exec ./bin/rails cypress_on_rails:doctor -- --json | ruby -rjson -e '
   report = JSON.parse($stdin.read)
-  statuses = report.fetch("checks").to_h { |check| [check["id"], check["status"]] }
+  checks = report.fetch("checks").to_h { |check| [check["id"], check] }
+  statuses = checks.transform_values { |check| check["status"] }
   other_statuses = statuses.reject { |id, _| %w[vcr transactional_puma].include?(id) }.values
+  max_threads = checks.dig("transactional_puma", "details", "max_threads")
   unless report["ok"] && statuses["vcr"] == "warn" && statuses["transactional_puma"] == "warn" &&
-         other_statuses.size == 5 && other_statuses.all?("ok")
-    abort("Expected fresh-install warnings for vcr and transactional_puma with exit 0, got: #{statuses.inspect}")
+         max_threads == 3 && other_statuses.size == 5 && other_statuses.all?("ok")
+    abort("Expected fresh-install warnings (vcr, transactional_puma max_threads=3) with exit 0, got: #{statuses.inspect} max_threads=#{max_threads.inspect}")
   end
 '
 

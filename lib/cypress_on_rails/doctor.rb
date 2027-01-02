@@ -816,6 +816,11 @@ class CypressOnRails::Doctor
       max_threads, load_error = load_max_threads(puma_path)
       details = { transactional_server: true, puma_config: shown, max_threads: max_threads }
 
+      if load_error == :puma_unavailable && puma_path.nil?
+        return result(:ok, 'transactional_server is enabled; Puma is not installed',
+                      details: details.merge(max_threads: nil))
+      end
+
       return indeterminate_warning(shown, load_error, details) if load_error || !max_threads.is_a?(Numeric)
       return threaded_warning(shown, max_threads, details) if max_threads > 1
 
@@ -841,22 +846,22 @@ class CypressOnRails::Doctor
     def load_max_threads(puma_path)
       return [@probes[:puma_loader].call(puma_path, @env), nil] if @probes[:puma_loader]
 
-      require 'puma'
-      require 'puma/configuration'
-      env_hash = @env.to_h.merge('RAILS_ENV' => @rails_env)
-      config = Puma::Configuration.new({ config_files: [puma_path || '-'] }, {}, env_hash)
+      require 'puma' unless defined?(Puma::Configuration)
+      require 'puma/configuration' unless defined?(Puma::Configuration)
+      config = Puma::Configuration.new({ config_files: [puma_path || '-'] }, {})
       config.load
       config.clamp if config.respond_to?(:clamp)
       [config.options[:max_threads], nil]
-    rescue LoadError => e
-      [nil, "puma gem unavailable (#{CypressOnRails::Doctor.first_line(e.message)})"]
+    rescue LoadError
+      [nil, :puma_unavailable]
     rescue SyntaxError, StandardError => e
       [nil, "#{e.class}: #{CypressOnRails::Doctor.first_line(e.message)}"]
     end
 
     def indeterminate_warning(shown, load_error, details)
       source_label = shown || 'Puma configuration'
-      reason = load_error ? " (#{load_error})" : ''
+      reason_text = load_error == :puma_unavailable ? 'puma gem unavailable' : load_error
+      reason = reason_text ? " (#{reason_text})" : ''
       result(:warn,
              "transactional_server is enabled and #{source_label} could not be resolved through Puma#{reason}",
              fix: FIX, details: details.merge(max_threads: 'indeterminate'))

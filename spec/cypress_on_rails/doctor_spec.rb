@@ -738,6 +738,25 @@ RSpec.describe CypressOnRails::Doctor do
         expect(disabled).to be_ok
       end
     end
+
+    it 'loads threads via Puma::Configuration using the 2-argument Puma 5/6/8-compatible signature' do
+      fake_config_class = Class.new do
+        attr_reader :options
+
+        def initialize(user_options = {}, _default_options = {})
+          @user_options = user_options
+          @options = {}
+        end
+
+        def load = nil
+        def clamp = (@options = { max_threads: 3 })
+      end
+      stub_const('Puma::Configuration', fake_config_class)
+
+      result = check_result(build_doctor(probes: { puma_loader: nil }), :transactional_puma)
+      expect(result).to be_warn
+      expect(result.details[:max_threads]).to eq(3)
+    end
   end
 
   describe '.json_output?' do
