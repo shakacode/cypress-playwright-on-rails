@@ -77,7 +77,7 @@ module CypressOnRails
       logger.info "handle_command: #{body}"
       commands = Command.from_body(body, configuration)
       timing.name = commands.map(&:name).grep(String).uniq.join(', ')
-      missing_command = commands.find {|command| !@file.exist?(command.file_path) }
+      missing_command = commands.find { |command| !@file.exist?(command.file_path) }
 
       if missing_command.nil?
         begin
@@ -91,18 +91,18 @@ module CypressOnRails
           begin
             output = results.to_json
           rescue NoMethodError
-            output = {"message" => "Cannot convert to json"}.to_json
+            output = { "message" => "Cannot convert to json" }.to_json
           end
 
           logger.debug "output: #{output}"
-          [201, {'Content-Type' => 'application/json'}, [output]]
+          [201, { 'Content-Type' => 'application/json' }, [output]]
         rescue => e
-          output = {"message" => e.message, "class" => e.class.to_s}.to_json
-          [500, {'Content-Type' => 'application/json'}, [output]]
+          output = { "message" => e.message, "class" => e.class.to_s }.to_json
+          [500, { 'Content-Type' => 'application/json' }, [output]]
         end
       else
-        output = {"message" => "could not find command file: #{missing_command.file_path}"}.to_json
-        [404, {'Content-Type' => 'application/json'}, [output]]
+        output = { "message" => "could not find command file: #{missing_command.file_path}" }.to_json
+        [404, { 'Content-Type' => 'application/json' }, [output]]
       end
     end
 
