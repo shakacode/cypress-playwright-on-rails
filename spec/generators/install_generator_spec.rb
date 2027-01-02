@@ -55,7 +55,7 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
         install_folder: File.realpath(File.join(destination_root, 'e2e')), use_middleware?: true, logger: logger
       )
 
-      stub_const('CypressOnRails', Module.new)
+      stub_const('CypressOnRails', Module.new { const_set(:VERSION, '1.0.0') })
       expect { load initializer_path }.not_to raise_error
     end
 

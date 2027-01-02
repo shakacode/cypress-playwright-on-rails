@@ -144,7 +144,7 @@ module CypressOnRails
       env_set = true
       ENV['RAILS_ENV'] ||= 'test'
 
-      spawn_server
+      spawned = spawn_server
 
       timeout_result = stop_result = result = transaction_started = nil
       begin
@@ -176,10 +176,12 @@ module CypressOnRails
       result
     ensure
       ENV.delete('CYPRESS') if env_set
-      @server_running = false
+      # Stays set when stopping failed, because the server may still be running.
+      @server_running = false if stop_result || !spawned
     end
 
-    # Rolls back only the transaction this run opened, never the caller's.
+    # Skips the rollback when this run never opened a transaction, because the
+    # open one is then the caller's.
     def finish_run(config, transaction_started)
       run_hook(config.before_server_stop)
     ensure

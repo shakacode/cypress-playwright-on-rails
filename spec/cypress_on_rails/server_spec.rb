@@ -1021,7 +1021,11 @@ RSpec.describe CypressOnRails::Server do
     end
 
     it 'requires a block' do
+      before_start = spy('before_server_start')
+      allow(CypressOnRails.configuration).to receive(:before_server_start).and_return(before_start)
+
       expect { server.with_server }.to raise_error(ArgumentError, /requires a block/)
+      expect(before_start).not_to have_received(:call)
       expect(server).not_to have_received(:spawn)
     end
 
@@ -1043,7 +1047,7 @@ RSpec.describe CypressOnRails::Server do
       before_stop = spy('before_server_stop')
       allow(CypressOnRails.configuration).to receive(:before_server_stop).and_return(before_stop)
 
-      expect { server.with_server { raise 'runner failed' } }.to raise_error('runner failed')
+      expect { server.with_server { raise 'runner failed' } }.to raise_error(RuntimeError, 'runner failed')
       expect(before_stop).to have_received(:call).once
     end
 
@@ -1054,7 +1058,7 @@ RSpec.describe CypressOnRails::Server do
         raise 'stop hook failed'
       })
 
-      expect { server.with_server { :ok } }.to raise_error('stop hook failed')
+      expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'stop hook failed')
       expect(connection).to have_received(:begin_transaction).with(joinable: false)
       expect(connection).to have_received(:rollback_transaction).once
     end
@@ -1066,14 +1070,14 @@ RSpec.describe CypressOnRails::Server do
         raise 'connection lost'
       end
 
-      expect { server.with_server { :ok } }.to raise_error('connection lost')
+      expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'connection lost')
     end
 
-    it 'leaves a transaction it did not open alone' do
+    it "leaves the caller's transaction alone when startup fails before opening its own" do
       stub_const('ActiveRecord::Base', double(connection: connection))
       allow(CypressOnRails.configuration).to receive(:after_server_start).and_return(-> { raise 'start hook failed' })
 
-      expect { server.with_server { :ok } }.to raise_error('start hook failed')
+      expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'start hook failed')
       expect(connection).not_to have_received(:begin_transaction)
       expect(connection).not_to have_received(:rollback_transaction)
     end
@@ -1082,7 +1086,7 @@ RSpec.describe CypressOnRails::Server do
       ENV['CYPRESS'] = 'caller'
       allow(CypressOnRails.configuration).to receive(:before_server_start).and_return(-> { raise 'early hook failed' })
 
-      expect { server.with_server { :ok } }.to raise_error('early hook failed')
+      expect { server.with_server { :ok } }.to raise_error(RuntimeError, 'early hook failed')
       expect(ENV.delete('CYPRESS')).to eq('caller')
     ensure
       ENV.delete('CYPRESS')
@@ -1093,6 +1097,21 @@ RSpec.describe CypressOnRails::Server do
         expect { server.with_server { :nested } }.to raise_error(CypressOnRails::ServerError, /already running/)
         expect(server.send(:process_group_exists?)).to be(true)
       end
+    end
+
+    it 'rejects a nested call from before_server_start' do
+      allow(CypressOnRails.configuration).to receive(:before_server_start).and_return(-> { server.with_server { :nested } })
+
+      expect { server.with_server { :ok } }.to raise_error(CypressOnRails::ServerError, /already running/)
+    end
+
+    it 'refuses reuse while a server it could not stop is still running' do
+      allow(server).to receive(:stop_server).and_raise(Errno::EPIPE)
+      expect { server.with_server { :first } }.to raise_error(Errno::EPIPE)
+      expect { server.with_server { :second } }.to raise_error(CypressOnRails::ServerError, /already running/)
+    ensure
+      allow(server).to receive(:stop_server).and_call_original
+      server.send(:stop_server, server.instance_variable_get(:@server_pid))
     end
 
     it 'can be reused after a stop and after a failed start' do
@@ -1116,7 +1135,7 @@ RSpec.describe CypressOnRails::Server do
           reader.read # returns once the child has installed its trap
           raise 'runner failed'
         end
-      end.to raise_error('runner failed')
+      end.to raise_error(RuntimeError, 'runner failed')
       expect(server.instance_variable_get(:@server_exit_status).termsig).to eq(Signal.list['KILL'])
     end
   end
