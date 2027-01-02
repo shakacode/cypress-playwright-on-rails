@@ -1114,6 +1114,12 @@ RSpec.describe CypressOnRails::Server do
       server.send(:stop_server, server.instance_variable_get(:@server_pid))
     end
 
+    it 'stops the server when the output pipe has closed' do
+      allow($stdout).to receive(:write).with(/Stopping Rails server/, any_args).and_raise(Errno::EPIPE)
+
+      expect(server.with_server { :ok }).to eq(:ok)
+    end
+
     it 'can be reused after a stop and after a failed start' do
       expect(server.with_server { :first }).to eq(:first)
 

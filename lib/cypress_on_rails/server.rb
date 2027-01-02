@@ -329,7 +329,7 @@ module CypressOnRails
         leader_terminal = server_terminal? || server_exited?
         return :terminal if leader_terminal && !@server_pgid
 
-        puts "Stopping Rails server (PID: #{pid})"
+        announce_stop(pid)
         shutdown_timeout = server_shutdown_timeout
         send_term_signal(pid)
         if @server_pgid
@@ -352,6 +352,13 @@ module CypressOnRails
       ensure
         wait_for_server_output
       end
+    end
+
+    # A closed output pipe must not keep the server from being signaled.
+    def announce_stop(pid)
+      puts "Stopping Rails server (PID: #{pid})"
+    rescue SystemCallError, IOError
+      # Nobody is reading the output any more.
     end
 
     # Seconds to wait after TERM before escalating to KILL. Falls back to the
@@ -409,9 +416,7 @@ module CypressOnRails
         end
       rescue StandardError
         close_server_output_writers
-        Array(@server_output_streams).each do |reader, _queue, _stream|
-          reader.close unless reader.closed?
-        end
+        Array(@server_output_streams).each { |reader, _queue, _stream| reader.close unless reader.closed? }
         stop_server_output_readers
         stop_server_output_forwarders
         raise
@@ -612,9 +617,7 @@ module CypressOnRails
     end
 
     def stop_server_output_readers
-      Array(@server_output_readers).each do |reader|
-        reader.kill if reader.alive?
-      end
+      Array(@server_output_readers).each { |reader| reader.kill if reader.alive? }
       Array(@server_output_readers).each { |reader| reader.join(SERVER_OUTPUT_THREAD_JOIN_TIMEOUT) }
     end
 
