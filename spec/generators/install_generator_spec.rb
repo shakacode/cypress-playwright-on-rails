@@ -44,6 +44,24 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
       expect(content).to include('c.install_folder = File.expand_path("#{__dir__}/../../e2e")')
     end
 
+    # Bundler loads version.rb alone for path: and git: gems outside the current groups.
+    it 'creates an initializer that is skipped when the gem is absent or only VERSION is loaded' do
+      initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
+      logger = Logger.new(File::NULL)
+      stub_const('Rails', double(env: double(production?: false), logger: logger))
+
+      load initializer_path
+      expect(CypressOnRails.configuration).to have_attributes(
+        install_folder: File.realpath(File.join(destination_root, 'e2e')), use_middleware?: true, logger: logger
+      )
+
+      stub_const('CypressOnRails', Module.new { const_set(:VERSION, '1.0.0') })
+      expect { load initializer_path }.not_to raise_error
+
+      hide_const('CypressOnRails')
+      expect { load initializer_path }.not_to raise_error
+    end
+
     it 'creates cypress config at install_folder root' do
       config_path = File.join(destination_root, 'e2e', 'cypress.config.js')
       expect(File).to exist(config_path)

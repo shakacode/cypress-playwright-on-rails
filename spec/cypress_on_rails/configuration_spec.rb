@@ -228,14 +228,28 @@ RSpec.describe CypressOnRails::Configuration do
         expect(configuration.use_middleware).to be_nil
       end
 
-      it 'is enabled when Rails is not loaded' do
-        hide_const('Rails')
+      {
+        {} => true,
+        { 'RACK_ENV' => 'development' } => true,
+        { 'RACK_ENV' => 'production' } => false,
+        { 'RAILS_ENV' => 'production' } => false
+      }.each do |env, enabled|
+        it "is #{enabled} without a Rails environment when ENV has #{env}" do
+          stub_const('ENV', env)
 
-        expect(configuration.use_middleware?).to eq(true)
+          hide_const('Rails')
+          expect(configuration.use_middleware?).to eq(enabled)
+
+          [Module.new, double('Rails', env: nil)].each do |rails|
+            stub_const('Rails', rails)
+            expect(configuration.use_middleware?).to eq(enabled)
+          end
+        end
       end
 
-      it 'is enabled when Rails is loaded but has no environment yet' do
-        stub_const('Rails', Module.new)
+      it 'prefers Rails.env over RACK_ENV' do
+        stub_const('ENV', { 'RACK_ENV' => 'production' })
+        stub_const('Rails', double('Rails', env: 'development'))
 
         expect(configuration.use_middleware?).to eq(true)
       end
@@ -266,6 +280,18 @@ RSpec.describe CypressOnRails::Configuration do
         CypressOnRails.configure { |config| config.use_middleware = false }
 
         expect(configuration.use_middleware?).to eq(false)
+      end
+
+      it 'wins without Rails too' do
+        hide_const('Rails')
+
+        { 'production' => true, 'development' => false }.each do |env, value|
+          stub_const('ENV', { 'RACK_ENV' => env })
+          fresh = described_class.new
+          fresh.use_middleware = value
+
+          expect(fresh.use_middleware?).to eq(value)
+        end
       end
     end
   end

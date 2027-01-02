@@ -35,6 +35,8 @@ module CypressOnRails
     # name this listener's port; see #server_port_reference_pattern.
     PORT_BIND_FAILURE_PATTERN = /Address already in use|EADDRINUSE/i.freeze
 
+    Info = Struct.new(:host, :port, :pid, :pgid, :base_url, keyword_init: true)
+
     attr_reader :host, :port, :framework, :install_folder
 
     def initialize(options = {})
@@ -51,18 +53,25 @@ module CypressOnRails
       @install_folder = options[:install_folder] || config.install_folder || detect_install_folder
       @transactional = options.fetch(:transactional, config.transactional_server)
       # Process management: track PID and process group for proper cleanup
-      @server_pid = nil
-      @server_pgid = nil
+      @server_pid = @server_pgid = nil
+      @server_running = false
+    end
+
+    # Runs the block with the managed Rails server up, passing it a frozen Info,
+    # and returns the block's value. The server is stopped when the block returns, raises or exits.
+    def with_server
+      raise ArgumentError, 'with_server requires a block' unless block_given?
+      raise ServerError, 'server is already running on this CypressOnRails::Server instance' if @server_running
+
+      start_server { yield Info.new(host: host, port: port, pid: @server_pid, pgid: @server_pgid, base_url: base_url).freeze }
     end
 
     def open
-      start_server do
-        run_command(open_command, "Opening #{framework} test runner")
-      end
+      with_server { run_command(open_command, "Opening #{framework} test runner") }
     end
 
     def run
-      start_server do
+      with_server do
         result = run_command(run_command_args, "Running #{framework} tests")
         exit(result ? 0 : 1)
       end
@@ -114,11 +123,9 @@ module CypressOnRails
 
     def detect_free_port
       socket = TCPServer.new(PORT_PROBE_HOST, 0)
-      begin
-        socket.addr[1]
-      ensure
-        socket.close
-      end
+      socket.addr[1]
+    ensure
+      socket&.close
     end
 
     # Re-binding the detected port is where a lost bind race surfaces as
@@ -128,23 +135,18 @@ module CypressOnRails
       socket.close
     end
 
-    def start_server(&block)
+    def start_server
+      @server_running = true
       config = CypressOnRails.configuration
-      
       run_hook(config.before_server_start)
-      
-      ENV['CYPRESS'] = '1'
-      ENV['RAILS_ENV'] ||= 'test'
-      
-      begin
-        spawn_server
-      rescue StandardError
-        ENV.delete('CYPRESS')
-        raise
-      end
 
-      timeout_result = nil
-      stop_result = nil
+      ENV['CYPRESS'] = '1'
+      env_set = true
+      ENV['RAILS_ENV'] ||= 'test'
+
+      spawned = spawn_server
+
+      timeout_result = stop_result = result = transaction_started = nil
       begin
         timeout_result = wait_for_server_with_bind_retry
         unless timeout_result
@@ -154,41 +156,48 @@ module CypressOnRails
 
           if @transactional && defined?(ActiveRecord::Base)
             ActiveRecord::Base.connection.begin_transaction(joinable: false)
+            transaction_started = true
             run_hook(config.after_transaction_start)
           end
 
-          yield
+          result = yield
         end
       ensure
-        run_hook(config.before_server_stop)
-
-        if @transactional && defined?(ActiveRecord::Base)
-          ActiveRecord::Base.connection.rollback_transaction if ActiveRecord::Base.connection.transaction_open?
+        begin
+          finish_run(config, transaction_started)
+        ensure
+          # @server_pid rather than the first pid: a bind-race retry respawns.
+          stop_result = stop_server(@server_pid)
         end
-        
-        # @server_pid rather than the first pid: a bind-race retry respawns.
-        stop_result = stop_server(@server_pid)
-        ENV.delete('CYPRESS')
       end
 
       raise server_start_timeout_failure(timeout_result[:timeout], timeout_result[:status], stop_result) if timeout_result
+
+      result
+    ensure
+      ENV.delete('CYPRESS') if env_set
+      # Stays set when stopping failed, because the server may still be running.
+      @server_running = false if stop_result || !spawned
+    end
+
+    # Skips the rollback when this run never opened a transaction, because the
+    # open one is then the caller's.
+    def finish_run(config, transaction_started)
+      run_hook(config.before_server_stop)
+    ensure
+      ActiveRecord::Base.connection.rollback_transaction if transaction_started && ActiveRecord::Base.connection.transaction_open?
     end
 
     def spawn_server
-      rails_args = if File.exist?('bin/rails')
-        ['bin/rails']
-      else
-        ['bundle', 'exec', 'rails']
-      end
-
+      rails_args = File.exist?('bin/rails') ? ['bin/rails'] : ['bundle', 'exec', 'rails']
       server_args = rails_args + ['server', '-p', port.to_s, '-b', host]
 
       puts "Starting Rails server: #{server_args.join(' ')}"
 
       @server_command = server_args
-      @server_exit_status = nil
-      @server_status_unavailable = false
-      @server_stopped = false
+      # Cleared so that a failed spawn never signals the previous group.
+      @server_pid = @server_pgid = @server_exit_status = nil
+      @server_status_unavailable = @server_stopped = false
       start_server_output_capture
       begin
         @server_pid = spawn(*server_args, out: @server_stdout_writer, err: @server_stderr_writer, pgroup: true)
@@ -320,29 +329,37 @@ module CypressOnRails
         leader_terminal = server_terminal? || server_exited?
         return :terminal if leader_terminal && !@server_pgid
 
-        puts "Stopping Rails server (PID: #{pid})"
+        announce_stop(pid)
         shutdown_timeout = server_shutdown_timeout
         send_term_signal(pid)
         if @server_pgid
           unless wait_for_server_group_exit(monotonic_time + shutdown_timeout)
-            CypressOnRails.configuration.logger.warn("Server process group did not terminate after TERM signal, sending KILL")
+            # Logged last, so that a raising logger can't prevent the KILL.
             send_kill_signal(pid)
             wait_for_server_group_exit(monotonic_time + SERVER_KILL_GRACE_TIMEOUT)
+            CypressOnRails.configuration.logger.warn("Server process group did not terminate after TERM signal, sent KILL")
           end
           return leader_terminal ? :terminal_group_signaled : :signaled
         end
 
         unless wait_for_server_exit(monotonic_time + shutdown_timeout)
-          CypressOnRails.configuration.logger.warn("Server did not terminate after TERM signal, sending KILL")
           unless server_exited?
             send_kill_signal(pid)
             wait_for_server_exit(monotonic_time + SERVER_KILL_GRACE_TIMEOUT)
           end
+          CypressOnRails.configuration.logger.warn("Server did not terminate after TERM signal, sent KILL")
         end
         :signaled
       ensure
         wait_for_server_output
       end
+    end
+
+    # A closed output pipe must not keep the server from being signaled.
+    def announce_stop(pid)
+      puts "Stopping Rails server (PID: #{pid})"
+    rescue SystemCallError, IOError
+      # Nobody is reading the output any more.
     end
 
     # Seconds to wait after TERM before escalating to KILL. Falls back to the
@@ -400,9 +417,7 @@ module CypressOnRails
         end
       rescue StandardError
         close_server_output_writers
-        Array(@server_output_streams).each do |reader, _queue, _stream|
-          reader.close unless reader.closed?
-        end
+        Array(@server_output_streams).each { |reader, _queue, _stream| reader.close unless reader.closed? }
         stop_server_output_readers
         stop_server_output_forwarders
         raise
@@ -603,9 +618,7 @@ module CypressOnRails
     end
 
     def stop_server_output_readers
-      Array(@server_output_readers).each do |reader|
-        reader.kill if reader.alive?
-      end
+      Array(@server_output_readers).each { |reader| reader.kill if reader.alive? }
       Array(@server_output_readers).each { |reader| reader.join(SERVER_OUTPUT_THREAD_JOIN_TIMEOUT) }
     end
 
@@ -630,8 +643,8 @@ module CypressOnRails
     rescue Errno::ESRCH, Errno::EPERM => e
       return if server_terminal?
 
-      CypressOnRails.configuration.logger.warn("Failed to kill process group #{@server_pgid}: #{e.message}, trying single process")
       safe_kill_process(signal, pid) if process_exists?(pid)
+      CypressOnRails.configuration.logger.warn("Failed to kill process group #{@server_pgid}: #{e.message}, tried single process")
     end
 
     def process_group_exists?
@@ -719,9 +732,7 @@ module CypressOnRails
     end
 
     def run_hook(hook)
-      if hook && hook.respond_to?(:call)
-        hook.call
-      end
+      hook.call if hook.respond_to?(:call)
     end
   end
 end

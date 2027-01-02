@@ -8,9 +8,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Use your own test runner**: New `CypressOnRails::Server#with_server` runs a block with the managed Rails server up and stops the server afterwards. See "Using your own test runner" in the README. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 - **Profile slow test setup (experimental)**: New opt-in `config.profiler_enabled` (also `CYPRESS_ON_RAILS_PROFILE=1`) times database resets, factories, scenarios and command responses inside Rails, and `RAILS_ENV=test rake cypress:profile_report` adds the timings up across server processes and CI shards. Off by default. Apps with an existing `app_commands/clean.rb` add one line to time their database cleaning separately; see `docs/profiling.md`. [PR 288](https://github.com/shakacode/cypress-playwright-on-rails/pull/288) by [Seifeldin7](https://github.com/Seifeldin7)
 
+### Changed
+- **Middleware off in production without Rails**: `use_middleware?` now defaults to `false` when `RACK_ENV` or `RAILS_ENV` is `production` and there is no Rails environment. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
+
 ### Fixed
+- **Cleanup when a hook or the output fails**: If `before_server_stop` raises, the transaction is still rolled back and the server still stops. A closed output pipe no longer leaves the server running. If startup fails early, a transaction your app had already opened is left alone. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
+- **Production boot with a `path:` or `git:` gem**: The generated initializer no longer raises `NoMethodError` in production when the gem is only in the `:development` and `:test` groups. In an existing app, change its first line to `if defined?(CypressOnRails) && CypressOnRails.respond_to?(:configure)`. [PR 290](https://github.com/shakacode/cypress-playwright-on-rails/pull/290) by [justin808](https://github.com/justin808).
 - **Empty server log after a failed test on Linux**: The generated `app_commands/log_fail.rb` used a macOS-only command, so on Linux it saved an empty log when a Cypress test failed. It now saves the log lines since the last clean on Linux and macOS, including when the test title has an apostrophe or a slash. Existing apps need to copy the new file. [PR 294](https://github.com/shakacode/cypress-playwright-on-rails/pull/294) by [Seifeldin7](https://github.com/Seifeldin7).
 
 ## [1.22.0] - 2026-12-24

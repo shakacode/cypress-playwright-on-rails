@@ -30,7 +30,7 @@ module CypressOnRails
     attr_accessor :profiler_folder
 
     # Hooks are user-supplied callables. `before_request` runs inside the
-    # middleware; the rest run around the rake-task server lifecycle.
+    # middleware; the rest run around the managed server's lifecycle.
     HOOKS = %i[
       before_request
       before_server_start
@@ -94,12 +94,13 @@ module CypressOnRails
 
     # The middleware can execute arbitrary ruby code, so it must never be
     # mounted in production. When `use_middleware` was never assigned we
-    # resolve the default lazily: enabled everywhere except Rails production.
+    # resolve the default lazily: enabled everywhere except production
+    # (`Rails.env` when available, otherwise `RACK_ENV` or `RAILS_ENV`).
     # An explicit assignment (true or false) always wins.
     def use_middleware?
       return use_middleware unless use_middleware.nil?
 
-      !rails_production?
+      !production_environment?
     end
 
     # `nil`, `false` and a blank string all mean "no token required". `false`
@@ -162,10 +163,11 @@ module CypressOnRails
 
     # Works whether or not Rails is loaded, and whether `Rails.env` is an
     # ActiveSupport::StringInquirer, a plain String or not set up yet.
-    def rails_production?
-      return false unless defined?(Rails) && Rails.respond_to?(:env)
+    def production_environment?
+      rails_env = defined?(Rails) && Rails.respond_to?(:env) ? Rails.env.to_s : ''
+      return rails_env == 'production' unless rails_env.empty?
 
-      Rails.env.to_s == 'production'
+      %w[RACK_ENV RAILS_ENV].any? { |key| ENV[key].to_s == 'production' }
     end
 
     # Accepts a Numeric or a numeric String and returns it as a finite number
