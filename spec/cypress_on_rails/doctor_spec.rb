@@ -335,8 +335,11 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
-    it 'fails recommending use_vcr_middleware when explicit insert/eject calls lack VCR middleware' do
-      write_app_file('e2e/cypress/e2e/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+    it 'fails recommending use_vcr_middleware when explicit insert/eject calls lack VCR middleware, even between glob strings' do
+      write_app_file(
+        'e2e/cypress/e2e/using_vcr.cy.js',
+        "cy.intercept('/api/*')\ncy.vcr_insert_cassette('cats')\ncy.intercept('**/users')\n"
+      )
       result = check_result(build_doctor, :vcr)
 
       aggregate_failures do
@@ -463,6 +466,18 @@ RSpec.describe CypressOnRails::Doctor do
       doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
                                    middleware_stack: [CypressOnRails::Middleware], env: {})
       expect(check_result(doctor, :server).message).to include('Errno::EPERM')
+    end
+
+    it 'fails on non-positive readiness timeout or unbindable server_host with auto-selected port' do
+      config.server_readiness_timeout = 0
+      expect(check_result(build_doctor, :server)).to be_fail
+
+      config.server_readiness_timeout = 5
+      config.server_port = nil
+      config.server_host = 'typo.invalid'
+      doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
+                                   middleware_stack: [CypressOnRails::Middleware], env: {})
+      expect(check_result(doctor, :server)).to be_fail
     end
 
     it 'matches Server by using configuration values rather than re-reading env vars when nil' do

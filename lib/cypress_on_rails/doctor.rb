@@ -100,6 +100,14 @@ class CypressOnRails::Doctor
       cypress-on-rails/support(?:/index)?
     }x
 
+    JS_COMMENT_OR_STRING = %r{
+      "(?:\\.|[^"\\])*" |
+      '(?:\\.|[^'\\])*' |
+      `(?:\\.|[^`\\])*` |
+      /\*.*?\*/ |
+      //[^\n]*
+    }mx
+
     def initialize(install_path:, app_root:)
       @install_path = install_path
       @app_root = app_root
@@ -162,7 +170,7 @@ class CypressOnRails::Doctor
     end
 
     def strip_comments(content)
-      content.gsub(%r{/\*.*?\*/}m, '').each_line.map { |line| line.sub(%r{(?:\A|\s)//.*$}, '') }.join
+      content.gsub(JS_COMMENT_OR_STRING) { |token| token.start_with?('//', '/*') ? '' : token }
     end
   end
 
@@ -360,6 +368,7 @@ class CypressOnRails::Doctor
       raw_port, source = configured_server_port
       path = server_readiness_path
       return invalid_readiness_path_result(host, path) unless path.start_with?('/')
+      return invalid_readiness_timeout_result(host) if invalid_readiness_timeout?
 
       port_result = if raw_port.nil?
                       check_ephemeral_port(host, path)
@@ -430,6 +439,13 @@ class CypressOnRails::Doctor
              details: { host: host, readiness_path: path })
     end
 
+    def invalid_readiness_timeout_result(host)
+      raw = @configuration.server_readiness_timeout
+      result(:fail, "Configured server_readiness_timeout #{raw.inspect} must be a positive number",
+             fix: 'Set `c.server_readiness_timeout` (or `CYPRESS_RAILS_READINESS_TIMEOUT`) to a positive number of seconds.',
+             details: { host: host, readiness_timeout: raw })
+    end
+
     def invalid_port_result(host, raw_port, source)
       result(:fail, "Configured server port #{raw_port.inspect} (from #{source}) is invalid",
              fix: 'Set `c.server_port` or `CYPRESS_RAILS_PORT` to an integer between 1 and 65535.',
@@ -486,7 +502,8 @@ class CypressOnRails::Doctor
     end
 
     def default_port_status(host, port)
-      return bind_check('127.0.0.1', 0) if port.zero?
+      bind_host = %w[localhost 0.0.0.0 ::].include?(host) ? '127.0.0.1' : host
+      return bind_check(bind_host, 0) if port.zero?
 
       begin
         Socket.tcp(host, port, connect_timeout: 0.5).close
@@ -497,7 +514,7 @@ class CypressOnRails::Doctor
         return [:error, "#{e.class}: #{e.message}"]
       end
 
-      bind_check(%w[localhost 0.0.0.0 ::].include?(host) ? '127.0.0.1' : host, port)
+      bind_check(bind_host, port)
     end
 
     def bind_check(host, port)
@@ -539,9 +556,14 @@ class CypressOnRails::Doctor
       @configuration.server_readiness_path.nil? ? '/' : @configuration.server_readiness_path.to_s
     end
 
+    def invalid_readiness_timeout?
+      raw = @configuration.server_readiness_timeout
+      !raw.nil? && raw.to_i <= 0
+    end
+
     def server_readiness_timeout
       raw = @configuration.server_readiness_timeout.to_i
-      raw.positive? ? [raw, 5].min : 5
+      raw.positive? ? raw : 5
     end
 
     def parse_port(value)
