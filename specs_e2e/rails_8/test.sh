@@ -24,6 +24,10 @@ rm -vf test/cypress/e2e/rails_examples/using_vcr.cy.js
 cp -fv e2e_specs/cypress/force_login.cy.js test/cypress/e2e/
 cp -fv e2e_specs/cypress/app_emails.cy.js test/cypress/e2e/
 
+echo '-- production boot, without the middleware'
+middleware=$(RAILS_ENV=production SECRET_KEY_BASE=x bundle exec ./bin/rails middleware)
+[[ "$middleware" != *CypressOnRails* ]]
+
 echo '-- transactional server smoke test (Puma with more than one thread)'
 # Boots a real server through CypressOnRails::Server with transactional_server
 # enabled, drives concurrent writes and /cypress_rails_reset_state between two

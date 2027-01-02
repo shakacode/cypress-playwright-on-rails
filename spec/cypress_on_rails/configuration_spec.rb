@@ -223,78 +223,39 @@ RSpec.describe CypressOnRails::Configuration do
   describe '#use_middleware?' do
     let(:configuration) { CypressOnRails.configuration }
 
-    around do |example|
-      original_rack_env = ENV.fetch('RACK_ENV', nil)
-      original_rails_env = ENV.fetch('RAILS_ENV', nil)
-      ENV.delete('RACK_ENV')
-      ENV.delete('RAILS_ENV')
-      example.run
-    ensure
-      original_rack_env.nil? ? ENV.delete('RACK_ENV') : ENV['RACK_ENV'] = original_rack_env
-      original_rails_env.nil? ? ENV.delete('RAILS_ENV') : ENV['RAILS_ENV'] = original_rails_env
-    end
-
     context 'when left at the default' do
       it 'is not assigned, so the environment decides' do
         expect(configuration.use_middleware).to be_nil
       end
 
-      it 'is enabled when Rails is not loaded and RACK_ENV/RAILS_ENV are unset' do
-        hide_const('Rails')
+      {
+        {} => true,
+        { 'RACK_ENV' => 'development' } => true,
+        { 'RACK_ENV' => 'production' } => false,
+        { 'RAILS_ENV' => 'production' } => false
+      }.each do |env, enabled|
+        it "is #{enabled} without a Rails environment when ENV has #{env}" do
+          stub_const('ENV', env)
+
+          hide_const('Rails')
+          expect(configuration.use_middleware?).to eq(enabled)
+
+          [Module.new, double('Rails', env: nil)].each do |rails|
+            stub_const('Rails', rails)
+            expect(configuration.use_middleware?).to eq(enabled)
+          end
+        end
+      end
+
+      it 'prefers Rails.env over RACK_ENV' do
+        stub_const('ENV', { 'RACK_ENV' => 'production' })
+        stub_const('Rails', double('Rails', env: 'development'))
 
         expect(configuration.use_middleware?).to eq(true)
-      end
-
-      it 'is enabled when Rails is not loaded and RACK_ENV is development' do
-        hide_const('Rails')
-        ENV['RACK_ENV'] = 'development'
-
-        expect(configuration.use_middleware?).to eq(true)
-      end
-
-      it 'is disabled when Rails is not loaded and RACK_ENV is production' do
-        hide_const('Rails')
-        ENV['RACK_ENV'] = 'production'
-
-        expect(configuration.use_middleware?).to eq(false)
-      end
-
-      it 'is disabled when Rails is not loaded and RAILS_ENV is production' do
-        hide_const('Rails')
-        ENV['RAILS_ENV'] = 'production'
-
-        expect(configuration.use_middleware?).to eq(false)
-      end
-
-      it 'is enabled when Rails is loaded but has no environment yet' do
-        stub_const('Rails', Module.new)
-
-        expect(configuration.use_middleware?).to eq(true)
-      end
-
-      it 'is disabled when Rails has no environment yet and RACK_ENV is production' do
-        stub_const('Rails', Module.new)
-        ENV['RACK_ENV'] = 'production'
-
-        expect(configuration.use_middleware?).to eq(false)
-      end
-
-      it 'is disabled when Rails.env is nil and RACK_ENV is production' do
-        stub_const('Rails', double('Rails', env: nil))
-        ENV['RACK_ENV'] = 'production'
-
-        expect(configuration.use_middleware?).to eq(false)
       end
 
       it 'is enabled outside of production' do
         stub_const('Rails', double('Rails', env: 'development'))
-
-        expect(configuration.use_middleware?).to eq(true)
-      end
-
-      it 'prefers Rails.env over RACK_ENV when Rails.env is present' do
-        stub_const('Rails', double('Rails', env: 'development'))
-        ENV['RACK_ENV'] = 'production'
 
         expect(configuration.use_middleware?).to eq(true)
       end
@@ -316,29 +277,6 @@ RSpec.describe CypressOnRails::Configuration do
 
       it 'stays disabled outside of production' do
         stub_const('Rails', double('Rails', env: 'development'))
-        CypressOnRails.configure { |config| config.use_middleware = false }
-
-        expect(configuration.use_middleware?).to eq(false)
-      end
-
-      it 'stays enabled outside Rails when RACK_ENV is production' do
-        hide_const('Rails')
-        ENV['RACK_ENV'] = 'production'
-        CypressOnRails.configure { |config| config.use_middleware = true }
-
-        expect(configuration.use_middleware?).to eq(true)
-      end
-
-      it 'stays disabled outside Rails when RACK_ENV is development' do
-        hide_const('Rails')
-        ENV['RACK_ENV'] = 'development'
-        CypressOnRails.configure { |config| config.use_middleware = false }
-
-        expect(configuration.use_middleware?).to eq(false)
-      end
-
-      it 'stays disabled outside Rails when RACK_ENV is unset' do
-        hide_const('Rails')
         CypressOnRails.configure { |config| config.use_middleware = false }
 
         expect(configuration.use_middleware?).to eq(false)

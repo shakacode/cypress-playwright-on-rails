@@ -53,46 +53,17 @@ module CypressOnRails
       @install_folder = options[:install_folder] || config.install_folder || detect_install_folder
       @transactional = options.fetch(:transactional, config.transactional_server)
       # Process management: track PID and process group for proper cleanup
-      @server_pid = @server_pgid = nil
-      @server_running = false
+      @server_pid = nil
+      @server_pgid = nil
     end
 
-    # Starts the managed Rails server, yields a frozen Server::Info describing
-    # the bound server, returns the block's result, and guarantees process-group
-    # shutdown with Configuration#server_shutdown_timeout in an ensure.
+    # Runs the block with the managed Rails server up, passing it a frozen Info,
+    # and returns the block's value. The server is stopped however the block exits.
     def with_server
       raise ArgumentError, 'with_server requires a block' unless block_given?
-      raise ServerError, 'server is already running on this CypressOnRails::Server instance' if @server_running
+      raise ServerError, 'server is already running on this CypressOnRails::Server instance' if process_group_exists?
 
-      @server_running = true
-      config = CypressOnRails.configuration
-      started = env_set = transaction_started = false
-      timeout_result, stop_result, result = nil
-      begin
-        run_hook(config.before_server_start)
-        ENV['CYPRESS'] = '1'
-        ENV['RAILS_ENV'] ||= 'test'
-        env_set = true
-        spawn_server
-        started = true
-        timeout_result = wait_for_server_with_bind_retry
-        unless timeout_result
-          run_hook(config.after_server_start)
-          puts "Rails server started on #{base_url}"
-          if @transactional && defined?(ActiveRecord::Base)
-            ActiveRecord::Base.connection.begin_transaction(joinable: false)
-            transaction_started = true
-            run_hook(config.after_transaction_start)
-          end
-          result = yield Info.new(host: host, port: port, pid: @server_pid, pgid: @server_pgid, base_url: base_url).freeze
-        end
-      ensure
-        stop_result = teardown_server(config, started: started, env_set: env_set, transaction_started: transaction_started)
-      end
-
-      raise server_start_timeout_failure(timeout_result[:timeout], timeout_result[:status], stop_result) if timeout_result
-
-      result
+      start_server { yield Info.new(host: host, port: port, pid: @server_pid, pgid: @server_pgid, base_url: base_url).freeze }
     end
 
     def open
@@ -116,14 +87,15 @@ module CypressOnRails
     def detect_install_folder
       # Check common locations for cypress/playwright installation
       possible_folders = ['e2e', 'spec/e2e', 'spec/cypress', 'spec/playwright', 'cypress', 'playwright']
-      possible_folders.find { |f| File.exist?(File.expand_path(f)) } || 'e2e'
+      folder = possible_folders.find { |f| File.exist?(File.expand_path(f)) }
+      folder || 'e2e'
     end
 
     def ensure_install_folder_exists
-      return if File.exist?(install_folder)
-
-      puts "Creating #{install_folder} directory..."
-      FileUtils.mkdir_p(install_folder)
+      unless File.exist?(install_folder)
+        puts "Creating #{install_folder} directory..."
+        FileUtils.mkdir_p(install_folder)
+      end
     end
 
     # Picks an ephemeral port and confirms it can still be bound. Another
@@ -144,7 +116,9 @@ module CypressOnRails
     end
 
     def acquire_available_port
-      detect_free_port.tap { |port| confirm_port_available(port) }
+      port = detect_free_port
+      confirm_port_available(port)
+      port
     end
 
     def detect_free_port
@@ -161,33 +135,65 @@ module CypressOnRails
       socket.close
     end
 
-    def teardown_server(config, started:, env_set:, transaction_started:)
-      stop_result = nil
-      begin
-        return nil unless started
+    def start_server
+      config = CypressOnRails.configuration
+      run_hook(config.before_server_start)
 
-        begin
-          run_hook(config.before_server_stop)
-        ensure
-          ActiveRecord::Base.connection.rollback_transaction if transaction_started && ActiveRecord::Base.connection.transaction_open?
+      ENV['CYPRESS'] = '1'
+      ENV['RAILS_ENV'] ||= 'test'
+
+      spawn_server
+
+      transaction_started = false
+      timeout_result = stop_result = result = nil
+      begin
+        timeout_result = wait_for_server_with_bind_retry
+        unless timeout_result
+          run_hook(config.after_server_start)
+
+          puts "Rails server started on #{base_url}"
+
+          if @transactional && defined?(ActiveRecord::Base)
+            ActiveRecord::Base.connection.begin_transaction(joinable: false)
+            transaction_started = true
+            run_hook(config.after_transaction_start)
+          end
+
+          result = yield
         end
       ensure
-        # @server_pid rather than the first pid: a bind-race retry respawns.
-        stop_result = stop_server(@server_pid) if started
-        ENV.delete('CYPRESS') if env_set
-        @server_running = false
+        begin
+          finish_run(config, transaction_started)
+        ensure
+          # @server_pid rather than the first pid: a bind-race retry respawns.
+          stop_result = stop_server(@server_pid)
+        end
       end
-      stop_result
+
+      raise server_start_timeout_failure(timeout_result[:timeout], timeout_result[:status], stop_result) if timeout_result
+
+      result
+    ensure
+      ENV.delete('CYPRESS')
+    end
+
+    # Rolls back only the transaction this run opened, never the caller's.
+    def finish_run(config, transaction_started)
+      run_hook(config.before_server_stop)
+    ensure
+      ActiveRecord::Base.connection.rollback_transaction if transaction_started && ActiveRecord::Base.connection.transaction_open?
     end
 
     def spawn_server
       rails_args = File.exist?('bin/rails') ? ['bin/rails'] : ['bundle', 'exec', 'rails']
       server_args = rails_args + ['server', '-p', port.to_s, '-b', host]
+
       puts "Starting Rails server: #{server_args.join(' ')}"
 
       @server_command = server_args
-      @server_pid = @server_pgid = @server_exit_status = nil
-      @server_status_unavailable = @server_stopped = false
+      @server_exit_status = nil
+      @server_status_unavailable = false
+      @server_stopped = false
       start_server_output_capture
       begin
         @server_pid = spawn(*server_args, out: @server_stdout_writer, err: @server_stderr_writer, pgroup: true)

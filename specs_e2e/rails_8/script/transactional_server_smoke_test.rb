@@ -63,11 +63,8 @@ end
 
 def process_group_alive?(pgid)
   Process.kill(0, -pgid)
-  true
 rescue Errno::ESRCH
   false
-rescue Errno::EPERM
-  true
 end
 
 if EXPECTED_THREADS < 2
@@ -90,9 +87,6 @@ puts "-- transactional server smoke test (RAILS_MAX_THREADS=#{EXPECTED_THREADS},
 
 begin
   Timeout.timeout(TIME_BUDGET) do
-    # with_server boots the server, opens the transactional_server transaction,
-    # yields the bound server info (after any bind-race retry), and guarantees
-    # process-group shutdown on exit.
     server.with_server do |server_info|
       server_pgid = server_info.pgid
       base_url = server_info.base_url
@@ -152,8 +146,7 @@ end
 puts '-- after shutdown'
 # The whole group has to be gone, not just its former leader: a surviving
 # member would keep the port and contaminate later CI steps.
-report(failures, 'server process group was recorded', !server_pgid.nil?)
-report(failures, 'server process group is gone', server_pgid ? !process_group_alive?(server_pgid) : false)
+report(failures, 'server process group is gone', server_pgid && !process_group_alive?(server_pgid))
 
 # transactional_server rolls back a transaction held by *this* process. The
 # server has its own process and its own connections, so its committed writes

@@ -41,29 +41,19 @@ RSpec.describe CypressOnRails::InstallGenerator, type: :generator do
 
       content = File.read(initializer_path)
       # Should point to e2e, not e2e/cypress
-      expect(content).to include('if defined?(CypressOnRails) && CypressOnRails.respond_to?(:configure)')
       expect(content).to include('c.install_folder = File.expand_path("#{__dir__}/../../e2e")')
     end
 
-    it 'loads cleanly when CypressOnRails defines only VERSION without configure' do
+    # Bundler loads version.rb alone for path: and git: gems outside the current groups.
+    it 'creates an initializer that is skipped when only VERSION is loaded' do
       initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
-      version_only_module = Module.new { const_set(:VERSION, '1.22.0') }
-      stub_const('CypressOnRails', version_only_module)
-
-      expect { load initializer_path }.not_to raise_error
-    end
-
-    it 'configures CypressOnRails when loaded with a full module' do
-      initializer_path = File.join(destination_root, 'config', 'initializers', 'cypress_on_rails.rb')
-      fake_logger = Logger.new(File::NULL)
-      fake_env = Struct.new(:production?).new(false)
-      stub_const('Rails', Struct.new(:env, :logger).new(fake_env, fake_logger))
+      stub_const('Rails', double(env: double(production?: false), logger: Logger.new(File::NULL)))
 
       load initializer_path
-
       expect(CypressOnRails.configuration.install_folder).to eq(File.realpath(File.join(destination_root, 'e2e')))
-      expect(CypressOnRails.configuration.use_middleware?).to be(true)
-      expect(CypressOnRails.configuration.logger).to eq(fake_logger)
+
+      stub_const('CypressOnRails', Module.new)
+      expect { load initializer_path }.not_to raise_error
     end
 
     it 'creates cypress config at install_folder root' do

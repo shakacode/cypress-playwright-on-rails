@@ -496,8 +496,7 @@ workflows:
 ### Protecting Test Endpoints
 
 The middleware can execute arbitrary ruby code, so it must never be reachable from
-production or an untrusted network. `use_middleware` defaults to off in production
-(`Rails.env.production?`, or `RACK_ENV=production` / `RAILS_ENV=production` outside Rails),
+production or an untrusted network. `use_middleware` defaults to off in production,
 and `c.middleware_token` adds a built-in shared secret
 (see the [security model](https://github.com/shakacode/cypress-playwright-on-rails/blob/master/README.md#security-model)). Use `before_request` when you
 need something the token cannot express — but note that `before_request` only runs for
