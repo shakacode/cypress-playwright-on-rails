@@ -1,3 +1,4 @@
+require 'rake'
 require 'cypress_on_rails/railtie'
 require 'cypress_on_rails/state_reset_middleware'
 
@@ -65,5 +66,17 @@ RSpec.describe CypressOnRails::Railtie do
       expect(middleware).to have_received(:use).with(CypressOnRails::Middleware)
       expect(middleware).to_not have_received(:use).with(CypressOnRails::StateResetMiddleware)
     end
+  end
+
+  it 'registers the cypress_on_rails:doctor rake task' do
+    original_app = Rake.application
+    Rake.application = Rake::Application.new
+    Rake::Task.define_task(:environment)
+
+    described_class.rake_tasks.each { |block| block.call(rails_app) }
+
+    expect(Rake::Task.task_defined?('cypress_on_rails:doctor')).to be(true)
+  ensure
+    Rake.application = original_app
   end
 end

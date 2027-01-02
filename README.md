@@ -942,6 +942,21 @@ In `config/initializers/cypress_on_rails.rb`, add this line:
   end
 ```
 
+## Troubleshooting
+
+Start by running the diagnostic task in the test environment to check your setup in one command:
+
+```shell
+RAILS_ENV=test bin/rails cypress_on_rails:doctor
+
+# Machine-readable JSON output (exits non-zero if any check fails)
+RAILS_ENV=test DOCTOR_JSON=1 bin/rails cypress_on_rails:doctor
+# or
+RAILS_ENV=test bin/rails cypress_on_rails:doctor -- --json
+```
+
+It checks the initializer, mounted middleware (including production safety), `install_folder` layout (including pre-1.20.0 migration hints), VCR middleware consistency, server bootability and readiness, Cypress/Playwright binary versions, and `transactional_server` with multi-threaded Puma. Outside production, the task sets `CYPRESS=1` during boot to match the managed test server (manually started servers must pass `RAILS_ENV=test CYPRESS=1 bin/rails server` if your initializer checks `ENV['CYPRESS']`). See the [Troubleshooting Guide](docs/TROUBLESHOOTING.md) for detailed fixes.
+
 ## Contributing
 
 1. Fork it ( https://github.com/shakacode/cypress-on-rails/fork )
