@@ -782,7 +782,7 @@ never take longer than `server_shutdown_timeout + 5` seconds.
 ### Using your own test runner
 
 `with_server` runs a block with the Rails server up, returns the block's value, and stops
-the server however the block exits:
+the server when the block returns, raises or exits:
 
 ```ruby
 # script/e2e.rb, run with: RAILS_ENV=test bin/rails runner script/e2e.rb

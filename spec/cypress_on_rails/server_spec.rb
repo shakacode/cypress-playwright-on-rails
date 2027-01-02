@@ -1130,19 +1130,33 @@ RSpec.describe CypressOnRails::Server do
       expect(server.with_server { :third }).to eq(:third)
     end
 
-    it 'escalates to KILL when the block raises and the server ignores TERM' do
-      CypressOnRails.configuration.server_shutdown_timeout = 0.5
-      reader, writer = IO.pipe
-      spawn_script("trap('TERM') {}; IO.for_fd(3).close; loop { sleep 1 }", 3 => writer)
+    context 'when the server ignores TERM' do
+      before { CypressOnRails.configuration.server_shutdown_timeout = 0.5 }
 
-      expect do
+      def with_stubborn_server
+        reader, writer = IO.pipe
+        spawn_script("trap('TERM') {}; IO.for_fd(3).close; loop { sleep 1 }", 3 => writer)
         server.with_server do
           writer.close
           reader.read # returns once the child has installed its trap
-          raise 'runner failed'
+          yield
         end
-      end.to raise_error(RuntimeError, 'runner failed')
-      expect(server.instance_variable_get(:@server_exit_status).termsig).to eq(Signal.list['KILL'])
+      end
+
+      def ending_signal
+        Signal.signame(server.instance_variable_get(:@server_exit_status).termsig)
+      end
+
+      it 'escalates to KILL when the block raises' do
+        expect { with_stubborn_server { raise 'runner failed' } }.to raise_error(RuntimeError, 'runner failed')
+        expect(ending_signal).to eq('KILL')
+      end
+
+      it 'escalates to KILL even when the logger raises' do
+        allow(CypressOnRails.configuration.logger).to receive(:warn).and_raise(IOError)
+        expect { with_stubborn_server { :ok } }.to raise_error(IOError)
+        expect(ending_signal).to eq('KILL')
+      end
     end
   end
 

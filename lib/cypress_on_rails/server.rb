@@ -58,7 +58,7 @@ module CypressOnRails
     end
 
     # Runs the block with the managed Rails server up, passing it a frozen Info,
-    # and returns the block's value. The server is stopped however the block exits.
+    # and returns the block's value. The server is stopped when the block returns, raises or exits.
     def with_server
       raise ArgumentError, 'with_server requires a block' unless block_given?
       raise ServerError, 'server is already running on this CypressOnRails::Server instance' if @server_running
@@ -195,7 +195,7 @@ module CypressOnRails
       puts "Starting Rails server: #{server_args.join(' ')}"
 
       @server_command = server_args
-      # Cleared so that a failed respawn never signals the previous group.
+      # Cleared so that a failed spawn never signals the previous group.
       @server_pid = @server_pgid = @server_exit_status = nil
       @server_status_unavailable = @server_stopped = false
       start_server_output_capture
@@ -334,19 +334,20 @@ module CypressOnRails
         send_term_signal(pid)
         if @server_pgid
           unless wait_for_server_group_exit(monotonic_time + shutdown_timeout)
-            CypressOnRails.configuration.logger.warn("Server process group did not terminate after TERM signal, sending KILL")
+            # Logged last, so that a raising logger can't prevent the KILL.
             send_kill_signal(pid)
             wait_for_server_group_exit(monotonic_time + SERVER_KILL_GRACE_TIMEOUT)
+            CypressOnRails.configuration.logger.warn("Server process group did not terminate after TERM signal, sent KILL")
           end
           return leader_terminal ? :terminal_group_signaled : :signaled
         end
 
         unless wait_for_server_exit(monotonic_time + shutdown_timeout)
-          CypressOnRails.configuration.logger.warn("Server did not terminate after TERM signal, sending KILL")
           unless server_exited?
             send_kill_signal(pid)
             wait_for_server_exit(monotonic_time + SERVER_KILL_GRACE_TIMEOUT)
           end
+          CypressOnRails.configuration.logger.warn("Server did not terminate after TERM signal, sent KILL")
         end
         :signaled
       ensure
@@ -642,8 +643,8 @@ module CypressOnRails
     rescue Errno::ESRCH, Errno::EPERM => e
       return if server_terminal?
 
-      CypressOnRails.configuration.logger.warn("Failed to kill process group #{@server_pgid}: #{e.message}, trying single process")
       safe_kill_process(signal, pid) if process_exists?(pid)
+      CypressOnRails.configuration.logger.warn("Failed to kill process group #{@server_pgid}: #{e.message}, tried single process")
     end
 
     def process_group_exists?
