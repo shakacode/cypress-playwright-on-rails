@@ -10,6 +10,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 - **Profile slow test setup (experimental)**: New opt-in `config.profiler_enabled` (also `CYPRESS_ON_RAILS_PROFILE=1`) times database resets, factories, scenarios and command responses inside Rails, and `RAILS_ENV=test rake cypress:profile_report` adds the timings up across server processes and CI shards. Off by default. Apps with an existing `app_commands/clean.rb` add one line to time their database cleaning separately; see `docs/profiling.md`. [PR 288](https://github.com/shakacode/cypress-playwright-on-rails/pull/288) by [Seifeldin7](https://github.com/Seifeldin7)
 
+### Fixed
+- **Empty server log after a failed test on Linux**: The generated `app_commands/log_fail.rb` used a macOS-only command, so on Linux it saved an empty log when a Cypress test failed. It now saves the log lines since the last clean on any system, including when the test title has an apostrophe or a slash. Existing apps need to copy the new file. [PR 292](https://github.com/shakacode/cypress-playwright-on-rails/pull/292) by [Seifeldin7](https://github.com/Seifeldin7).
+
 ## [1.22.0] - 2026-12-24
 
 ### Added
