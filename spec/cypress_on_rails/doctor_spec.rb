@@ -432,6 +432,29 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(build_doctor(middleware_stack: stack), :vcr)).to be_ok
       expect(check_result(build_doctor(middleware_stack: [CypressOnRails::Middleware]), :vcr)).to be_warn
     end
+
+    it 'warns loudly when either VCR middleware is enabled or mounted in production' do
+      config.use_middleware = false
+      config.use_vcr_middleware = true
+      insert_mounted = check_result(
+        build_doctor(rails_env: 'production', middleware_stack: [CypressOnRails::Vcr::InsertEjectMiddleware]), :vcr
+      )
+      config.use_vcr_middleware = false
+      config.use_vcr_use_cassette_middleware = true
+      cassette_enabled = check_result(build_doctor(rails_env: 'production', middleware_stack: []), :vcr)
+      config.use_vcr_use_cassette_middleware = false
+      manually_mounted = check_result(
+        build_doctor(rails_env: 'production', middleware_stack: [CypressOnRails::Vcr::UseCassetteMiddleware]), :vcr
+      )
+
+      aggregate_failures do
+        expect([insert_mounted, cassette_enabled, manually_mounted]).to all(be_warn)
+        expect(insert_mounted.message).to include('WARNING: VCR middleware is mounted in production')
+        expect(cassette_enabled.message).to include('WARNING: VCR middleware is enabled in production')
+        expect(manually_mounted.message).to include('WARNING: VCR middleware is mounted in production')
+        expect(insert_mounted.fix).to include('!Rails.env.production?')
+      end
+    end
   end
 
   describe 'Check 5: Server bootability' do

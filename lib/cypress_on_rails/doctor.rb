@@ -202,7 +202,7 @@ class CypressOnRails::Doctor
 
       return both_middlewares_failure(details) if use_insert && use_cassette
       return boot_blocked_warning(details) if @boot_error
-      return result(:ok, 'VCR middleware is disabled in production', details: details) if @rails_env == 'production' && !use_insert && !use_cassette
+      return production_vcr_result(details, use_insert, use_cassette) if @rails_env == 'production'
       return insert_eject_mismatch(details, scanned[:insert_eject], use_cassette) if scanned[:insert_eject].any? && !use_insert
       return missing_generic_vcr(details, scanned[:generic]) if scanned[:generic].any? && !use_insert && !use_cassette
 
@@ -228,6 +228,28 @@ class CypressOnRails::Doctor
       result(:warn, 'Not verified: Rails failed to boot before configuration completed',
              fix: 'Fix the boot error reported above and re-run `RAILS_ENV=test bin/rails cypress_on_rails:doctor`.',
              details: details.merge(boot_error: @boot_error.class.name))
+    end
+
+    def production_vcr_result(details, use_insert, use_cassette)
+      mounted = vcr_middleware_mounted?
+      return result(:ok, 'VCR middleware is disabled in production', details: details) unless use_insert || use_cassette || mounted
+
+      message = if mounted
+                  'WARNING: VCR middleware is mounted in production! It exposes cassette endpoints that toggle ' \
+                    'VCR/WebMock for the whole process.'
+                else
+                  'WARNING: VCR middleware is enabled in production! Guard VCR middleware so it is never mounted ' \
+                    'in production.'
+                end
+      result(:warn, message,
+             fix: 'Guard VCR middleware with `!Rails.env.production?` (or `Rails.env.test?`) in ' \
+                  'config/initializers/cypress_on_rails.rb.',
+             details: details.merge(mounted: mounted))
+    end
+
+    def vcr_middleware_mounted?
+      @doctor.middleware_mounted?(@middleware_stack, 'CypressOnRails::Vcr::InsertEjectMiddleware') ||
+        @doctor.middleware_mounted?(@middleware_stack, 'CypressOnRails::Vcr::UseCassetteMiddleware')
     end
 
     def generated_example_warning(details, example_files, use_cassette: false)
@@ -329,7 +351,7 @@ class CypressOnRails::Doctor
     def unmounted_middleware_warning(details, use_insert)
       option = use_insert ? 'use_vcr_middleware' : 'use_vcr_use_cassette_middleware'
       klass = use_insert ? 'CypressOnRails::Vcr::InsertEjectMiddleware' : 'CypressOnRails::Vcr::UseCassetteMiddleware'
-      return nil if @boot_error || !@middleware_stack || @rails_env == 'production'
+      return nil if @boot_error || !@middleware_stack
       return nil if @doctor.middleware_mounted?(@middleware_stack, klass)
 
       result(:warn,
