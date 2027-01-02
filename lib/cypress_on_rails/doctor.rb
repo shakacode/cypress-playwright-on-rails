@@ -235,8 +235,8 @@ class CypressOnRails::Doctor
       return result(:ok, 'VCR middleware is disabled in production', details: details) unless use_insert || use_cassette || mounted
 
       message = if mounted
-                  'WARNING: VCR middleware is mounted in production! It exposes cassette endpoints that toggle ' \
-                    'VCR/WebMock for the whole process.'
+                  'WARNING: VCR middleware is mounted in production! It can intercept requests or toggle ' \
+                    'VCR/WebMock state for the process.'
                 else
                   'WARNING: VCR middleware is enabled in production! Guard VCR middleware so it is never mounted ' \
                     'in production.'
@@ -253,6 +253,12 @@ class CypressOnRails::Doctor
     end
 
     def generated_example_warning(details, example_files, use_cassette: false)
+      sample = format_files(example_files)
+      unless use_cassette
+        gates = matching_env_gates(%w[use_vcr_middleware use_vcr_use_cassette_middleware])
+        return env_gated_warning(details, sample, 'VCR middleware', gates) if gates.any?
+      end
+
       fix = if use_cassette
               'Remove the unused example file, or replace `c.use_vcr_use_cassette_middleware` with ' \
                 '`c.use_vcr_middleware = !Rails.env.production?` in config/initializers/cypress_on_rails.rb.'
@@ -260,9 +266,7 @@ class CypressOnRails::Doctor
               'Remove the unused example file or enable `c.use_vcr_middleware = !Rails.env.production?` ' \
                 'in config/initializers/cypress_on_rails.rb.'
             end
-      result(:warn,
-             "Generated VCR example #{format_files(example_files)} calls VCR commands while " \
-             'use_vcr_middleware is disabled',
+      result(:warn, "Generated VCR example #{sample} calls VCR commands while use_vcr_middleware is disabled",
              fix: fix, details: details)
     end
 
@@ -277,22 +281,25 @@ class CypressOnRails::Doctor
 
     def insert_eject_mismatch(details, files, use_cassette)
       sample = format_files(files)
+      replace_fix = 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = !Rails.env.production?` ' \
+                    'in config/initializers/cypress_on_rails.rb.'
       if use_cassette
         return result(:fail,
                       "VCR insert/eject usage found in #{sample}, but use_vcr_use_cassette_middleware does not " \
                       'expose insert/eject endpoints',
-                      fix: 'Replace `c.use_vcr_use_cassette_middleware` with `c.use_vcr_middleware = ' \
-                           '!Rails.env.production?` in config/initializers/cypress_on_rails.rb.',
-                      details: details)
+                      fix: replace_fix, details: details)
       end
 
       gates = matching_env_gates(%w[use_vcr_middleware])
       return env_gated_warning(details, sample, 'use_vcr_middleware', gates) if gates.any?
 
-      result(:fail,
-             "VCR insert/eject usage found in #{sample}, but use_vcr_middleware is not enabled",
-             fix: 'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.',
-             details: details)
+      fix = if matching_env_gates(%w[use_vcr_use_cassette_middleware]).any?
+              replace_fix
+            else
+              'Add `c.use_vcr_middleware = !Rails.env.production?` to config/initializers/cypress_on_rails.rb.'
+            end
+      result(:fail, "VCR insert/eject usage found in #{sample}, but use_vcr_middleware is not enabled",
+             fix: fix, details: details)
     end
 
     def missing_generic_vcr(details, files)

@@ -415,6 +415,26 @@ RSpec.describe CypressOnRails::Doctor do
       end
     end
 
+    it 'avoids dual-middleware advice when use_vcr_use_cassette_middleware is env-gated and inactive' do
+      write_app_file(
+        'config/initializers/cypress_on_rails.rb',
+        "CypressOnRails.configure do |c|\n  c.use_vcr_use_cassette_middleware = !Rails.env.production? && ENV['CYPRESS'].present?\nend\n"
+      )
+      write_app_file('e2e/cypress/e2e/rails_examples/using_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      example_res = check_result(build_doctor(rails_env: 'test', env: {}), :vcr)
+
+      write_app_file('e2e/cypress/e2e/custom_vcr.cy.js', "cy.vcr_insert_cassette('cats')\n")
+      custom_res = check_result(build_doctor(rails_env: 'test', env: {}), :vcr)
+
+      aggregate_failures do
+        expect(example_res).to be_warn
+        expect(example_res.fix).to include('CYPRESS=1 RAILS_ENV=test bin/rails cypress_on_rails:doctor')
+        expect(example_res.fix).not_to include('use_vcr_middleware')
+        expect(custom_res).to be_fail
+        expect(custom_res.fix).to include('Replace `c.use_vcr_use_cassette_middleware`')
+      end
+    end
+
     it 'fails when both VCR middlewares are enabled' do
       config.use_vcr_middleware = true
       config.use_vcr_use_cassette_middleware = true
