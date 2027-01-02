@@ -1,0 +1,24 @@
+# Lefthook Git hooks configuration.
+# Install lefthook (`brew install lefthook` or `gem install lefthook`),
+# then activate hooks with: lefthook install
+# See CONTRIBUTING.md for details.
+
+pre-commit:
+  parallel: true
+  commands:
+    rubocop:
+      glob: "{*.rb,*.rake,*.gemspec,*.ru,Gemfile,Rakefile}"
+      run: bundle exec rubocop --force-exclusion --display-cop-names -- {staged_files}
+      fail_text: "RuboCop failed. Fix offenses or run 'bundle exec rake lint:fix'."
+
+    trailing-newlines:
+      run: ruby script/check_staged_newlines.rb {staged_files}
+
+pre-push:
+  commands:
+    rspec:
+      run: >-
+        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR
+        -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES
+        bundle exec rspec
+      fail_text: "RSpec failed. Fix failing specs before pushing."

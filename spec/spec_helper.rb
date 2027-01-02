@@ -12,6 +12,30 @@
 # the additional setup, and require it from the spec files that actually need
 # it.
 #
+# Git exports local repository environment variables (such as GIT_DIR,
+# GIT_WORK_TREE, GIT_INDEX_FILE, GIT_PREFIX) when invoking hooks like pre-push.
+# Clear them before specs run so Git commands targeting temporary fixture
+# repositories cannot mutate the developer's checkout.
+%w[
+  GIT_ALTERNATE_OBJECT_DIRECTORIES
+  GIT_COMMON_DIR
+  GIT_CONFIG
+  GIT_CONFIG_COUNT
+  GIT_CONFIG_PARAMETERS
+  GIT_DIR
+  GIT_GRAFT_FILE
+  GIT_IMPLICIT_WORK_TREE
+  GIT_INDEX_FILE
+  GIT_NO_REPLACE_OBJECTS
+  GIT_OBJECT_DIRECTORY
+  GIT_PREFIX
+  GIT_REPLACE_REF_BASE
+  GIT_SHALLOW_FILE
+  GIT_SUPER_PREFIX
+  GIT_WORK_TREE
+].each { |var| ENV.delete(var) }
+ENV.keys.grep(/\AGIT_CONFIG_(?:KEY|VALUE)_\d+\z/).each { |var| ENV.delete(var) }
+
 # See http://rubydoc.info/gems/rspec-core/RSpec/Core/Configuration
 RSpec.configure do |config|
   # rspec-expectations config goes here. You can use an alternate
