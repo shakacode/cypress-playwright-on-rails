@@ -101,8 +101,8 @@ class CypressOnRails::Doctor
     }x
 
     JS_COMMENT_OR_STRING = %r{
-      "(?:\\.|[^"\\])*" |
-      '(?:\\.|[^'\\])*' |
+      "(?:\\.|[^"\\\n])*" |
+      '(?:\\.|[^'\\\n])*' |
       `(?:\\.|[^`\\])*` |
       /\*.*?\*/ |
       //[^\n]*
@@ -126,6 +126,8 @@ class CypressOnRails::Doctor
     # Scan only E2E framework subdirectories so unit-test helpers (e.g. test/test_helper.rb,
     # spec/spec_helper.rb) and direct Ruby VCR helpers under app_commands/ are never misclassified.
     def scan_roots
+      return [@install_path] if %w[cypress playwright].include?(File.basename(@install_path))
+
       E2E_SUBDIRS.map { |dir| File.join(@install_path, dir) }.select { |dir| Dir.exist?(dir) }
     end
 
@@ -153,7 +155,7 @@ class CypressOnRails::Doctor
 
     def generated_vcr_example?(path)
       rel = CypressOnRails::Doctor.relative_subpath(path, @install_path)
-      %r{\A(?:cypress|playwright)/e2e/rails_examples/using_vcr\.(?:cy|spec)\.[jt]s\z}i.match?(rel)
+      %r{\A(?:(?:cypress|playwright)/)?e2e/rails_examples/using_vcr\.(?:cy|spec)\.[jt]s\z}i.match?(rel)
     end
 
     def classify(path, found)
@@ -370,6 +372,9 @@ class CypressOnRails::Doctor
       return invalid_readiness_path_result(host, path) unless path.start_with?('/')
       return invalid_readiness_timeout_result(host) if invalid_readiness_timeout?
 
+      uri_error = validate_readiness_uri(host, path)
+      return uri_error if uri_error
+
       port_result = if raw_port.nil?
                       check_ephemeral_port(host, path)
                     else
@@ -444,6 +449,17 @@ class CypressOnRails::Doctor
       result(:fail, "Configured server_readiness_timeout #{raw.inspect} must be a positive number",
              fix: 'Set `c.server_readiness_timeout` (or `CYPRESS_RAILS_READINESS_TIMEOUT`) to a positive number of seconds.',
              details: { host: host, readiness_timeout: raw })
+    end
+
+    def validate_readiness_uri(host, path)
+      URI("http://#{host}:80#{path}")
+      nil
+    rescue URI::InvalidURIError => e
+      result(:fail,
+             "Configured server_host #{host.inspect} and server_readiness_path #{path.inspect} form an invalid URI " \
+             "(#{CypressOnRails::Doctor.first_line(e.message)})",
+             fix: 'Use a valid hostname or IPv4 address for `c.server_host` and a URI-safe `c.server_readiness_path`.',
+             details: { host: host, readiness_path: path })
     end
 
     def invalid_port_result(host, raw_port, source)
@@ -558,12 +574,23 @@ class CypressOnRails::Doctor
 
     def invalid_readiness_timeout?
       raw = @configuration.server_readiness_timeout
-      !raw.nil? && raw.to_i <= 0
+      return false if raw.nil?
+
+      value = parse_positive_number(raw)
+      value.nil?
     end
 
     def server_readiness_timeout
-      raw = @configuration.server_readiness_timeout.to_i
-      raw.positive? ? raw : 5
+      parse_positive_number(@configuration.server_readiness_timeout) || 5
+    end
+
+    def parse_positive_number(raw)
+      return nil if raw.nil?
+
+      value = Float(raw)
+      value.finite? && value.positive? ? value : nil
+    rescue ArgumentError, TypeError
+      nil
     end
 
     def parse_port(value)

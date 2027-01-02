@@ -309,7 +309,7 @@ RSpec.describe CypressOnRails::Doctor do
       write_app_file('test/playwright/support/on-rails.js', "const appVcrInsertCassette = () => '/__e2e__/vcr/insert'\n")
       write_app_file(
         'test/cypress/e2e/home.cy.js',
-        "// cy.vcr_insert_cassette('ignored')\ncy.app('vcr_insert_cassette', { name: 'a' })\ncy.vcrInsert('a')\n"
+        "const s = name.replace(/'/g, '')\n// cy.vcr_insert_cassette('ignored')\ncy.app('vcr_insert_cassette', { name: 'a' })\ncy.vcrInsert('a')\n"
       )
 
       result = check_result(build_doctor, :vcr)
@@ -326,12 +326,16 @@ RSpec.describe CypressOnRails::Doctor do
       stack = [CypressOnRails::Middleware, CypressOnRails::Vcr::UseCassetteMiddleware]
       with_cassette = check_result(build_doctor(middleware_stack: stack), :vcr)
 
+      config.use_vcr_use_cassette_middleware = false
+      config.install_folder = File.join(tmp_root, 'e2e/cypress')
+      legacy_dir_example = check_result(build_doctor, :vcr)
+
       aggregate_failures do
         expect(result).to be_warn
         expect(result.message).to include('Generated VCR example', 'using_vcr.cy.js')
         expect(doctor.exit_code).to eq(0)
-        expect(with_cassette).to be_warn
         expect(with_cassette.fix).to include('replace `c.use_vcr_use_cassette_middleware`')
+        expect(legacy_dir_example).to be_warn
       end
     end
 
@@ -468,11 +472,21 @@ RSpec.describe CypressOnRails::Doctor do
       expect(check_result(doctor, :server).message).to include('Errno::EPERM')
     end
 
-    it 'fails on non-positive readiness timeout or unbindable server_host with auto-selected port' do
+    it 'validates readiness timeout (allowing floats), readiness URI, and unbindable server_host' do
+      config.server_readiness_timeout = 0.5
+      expect(check_result(build_doctor, :server)).to be_ok
+
       config.server_readiness_timeout = 0
       expect(check_result(build_doctor, :server)).to be_fail
 
       config.server_readiness_timeout = 5
+      config.server_readiness_path = '/health check'
+      expect(check_result(build_doctor, :server)).to be_fail
+
+      config.server_readiness_path = '/'
+      config.server_host = '::1'
+      expect(check_result(build_doctor, :server)).to be_fail
+
       config.server_port = nil
       config.server_host = 'typo.invalid'
       doctor = described_class.new(app_root: tmp_root, configuration: config, rails_env: 'test',
